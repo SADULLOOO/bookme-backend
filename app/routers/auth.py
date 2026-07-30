@@ -1,0 +1,111 @@
+import uuid
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.dependencies import get_current_user
+from app.core.security import create_access_token, create_refresh_token, decode_token
+from app.models.enums import OtpPurpose
+from app.models.user import User
+from app.schemas.auth import (
+    EmailConfirmRequest,
+    ForgotPasswordRequest,
+    LoginRequest,
+    RefreshRequest,
+    ResendConfirmationRequest,
+    ResetPasswordRequest,
+    TokenResponse,
+    VerifyResetCodeRequest,
+    VerifyResetCodeResponse,
+)
+from app.schemas.user import UserCreate, UserOut
+from app.services import auth_service, otp_service
+from app.services.email_service import send_confirmation_email, send_password_reset_email
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _issue_tokens(user: User) -> TokenResponse:
+    return TokenResponse(access_token=create_access_token(user.id), refresh_token=create_refresh_token(user.id))
+
+
+@router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+async def register(data: UserCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+    user = await auth_service.register_user(db, data)
+    code = await otp_service.issue_otp(
+        db, user, OtpPurpose.EMAIL_CONFIRM, settings.email_confirm_code_expire_minutes
+    )
+    background_tasks.add_task(send_confirmation_email, user.email, user.full_name, code)
+    return user
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(data: LoginRequest, db: AsyncSession = Depends(get_db)):
+    user = await auth_service.authenticate_user(db, data.email, data.password)
+    return _issue_tokens(user)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh(data: RefreshRequest, db: AsyncSession = Depends(get_db)):
+    try:
+        payload = decode_token(data.refresh_token)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
+
+    if payload.get("type") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type")
+
+    user = await db.get(User, uuid.UUID(payload["sub"]))
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+
+    return _issue_tokens(user)
+
+
+@router.get("/me", response_model=UserOut)
+async def me(current_user: User = Depends(get_current_user)):
+    return current_user
+
+
+@router.post("/confirm-email", response_model=UserOut)
+async def confirm_email_endpoint(data: EmailConfirmRequest, db: AsyncSession = Depends(get_db)):
+    return await auth_service.confirm_email(db, data.email, data.code)
+
+
+@router.post("/resend-confirmation", status_code=status.HTTP_202_ACCEPTED)
+async def resend_confirmation(
+    data: ResendConfirmationRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)
+):
+    user = await auth_service.get_user_by_email(db, data.email)
+    if user is not None and not user.is_email_verified:
+        code = await otp_service.issue_otp(
+            db, user, OtpPurpose.EMAIL_CONFIRM, settings.email_confirm_code_expire_minutes
+        )
+        background_tasks.add_task(send_confirmation_email, user.email, user.full_name, code)
+    return {"detail": "If the account exists and is unverified, a confirmation code has been sent."}
+
+
+@router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(
+    data: ForgotPasswordRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)
+):
+    user = await auth_service.get_user_by_email(db, data.email)
+    if user is not None:
+        code = await otp_service.issue_otp(
+            db, user, OtpPurpose.PASSWORD_RESET, settings.password_reset_code_expire_minutes
+        )
+        background_tasks.add_task(send_password_reset_email, user.email, user.full_name, code)
+    return {"detail": "If the account exists, a password reset code has been sent."}
+
+
+@router.post("/verify-reset-code", response_model=VerifyResetCodeResponse)
+async def verify_reset_code_endpoint(data: VerifyResetCodeRequest, db: AsyncSession = Depends(get_db)):
+    reset_token = await auth_service.verify_reset_code(db, data.email, data.code)
+    return VerifyResetCodeResponse(reset_token=reset_token)
+
+
+@router.post("/reset-password", response_model=UserOut)
+async def reset_password_endpoint(data: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+    return await auth_service.reset_password(db, data.reset_token, data.new_password)
