@@ -13,3 +13,4 @@ aiosmtplib==3.0.2
 jinja2==3.1.5
 email-validator==2.2.0
 tzdata==2025.2
+apscheduler==3.11.0

@@ -1,7 +1,7 @@
 import uuid
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -10,7 +10,7 @@ from app.models.enums import MembershipRole
 from app.models.membership import OrganizationMembership
 from app.models.user import User
 from app.schemas.booking import BookingCancel, BookingCreate, BookingOut
-from app.services import booking_service
+from app.services import booking_service, notification_service
 
 router = APIRouter(prefix="/organizations/{organization_id}/bookings", tags=["bookings"])
 
@@ -19,11 +19,14 @@ router = APIRouter(prefix="/organizations/{organization_id}/bookings", tags=["bo
 async def create_booking(
     organization_id: uuid.UUID,
     data: BookingCreate,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     membership: OrganizationMembership = Depends(get_or_create_client_membership),
 ):
-    return await booking_service.create_booking(db, organization_id, current_user, data)
+    booking = await booking_service.create_booking(db, organization_id, current_user, data)
+    background_tasks.add_task(notification_service.notify_booking_created, booking.id)
+    return booking
 
 
 @router.get("", response_model=List[BookingOut])
@@ -58,6 +61,7 @@ async def cancel_booking(
     organization_id: uuid.UUID,
     booking_id: uuid.UUID,
     data: BookingCancel,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     membership: OrganizationMembership = Depends(get_membership),
@@ -67,4 +71,6 @@ async def cancel_booking(
     is_own_booking = booking.client_id == current_user.id
     if not (is_owner_or_admin or is_own_booking):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to cancel this booking")
-    return await booking_service.cancel_booking(db, organization_id, booking_id, data.reason)
+    cancelled = await booking_service.cancel_booking(db, organization_id, booking_id, data.reason)
+    background_tasks.add_task(notification_service.notify_booking_cancelled, cancelled.id, data.reason)
+    return cancelled

@@ -26,5 +26,8 @@ class Settings(BaseSettings):
 
     frontend_url: str = "http://localhost:3000"
 
+    reminder_lead_minutes: int = 60
+    reminder_check_interval_minutes: int = 5
+
 
 settings = Settings()

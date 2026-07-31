@@ -50,3 +50,21 @@ async def send_password_reset_email(to_email: str, full_name: str, code: str) ->
         expire_minutes=settings.password_reset_code_expire_minutes,
     )
     await send_email(to_email, "Reset your BookMe password", html)
+
+
+async def send_booking_confirmed_email(to_email: str, **context) -> None:
+    template = _jinja_env.get_template("booking_confirmed.html")
+    html = template.render(**context)
+    await send_email(to_email, f"Booking confirmed: {context['service_name']}", html)
+
+
+async def send_booking_cancelled_email(to_email: str, **context) -> None:
+    template = _jinja_env.get_template("booking_cancelled.html")
+    html = template.render(**context)
+    await send_email(to_email, f"Booking cancelled: {context['service_name']}", html)
+
+
+async def send_booking_reminder_email(to_email: str, **context) -> None:
+    template = _jinja_env.get_template("booking_reminder.html")
+    html = template.render(**context)
+    await send_email(to_email, f"Reminder: {context['service_name']} coming up", html)
