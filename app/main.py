@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.scheduler import start_scheduler, stop_scheduler
-from app.routers import auth, bookings, branches, organizations, schedule, services, staff
+from app.routers import auth, bookings, branches, members, organizations, public, schedule, services, staff
 
 
 @asynccontextmanager
@@ -32,6 +32,8 @@ app.include_router(services.router)
 app.include_router(staff.router)
 app.include_router(schedule.router)
 app.include_router(bookings.router)
+app.include_router(members.router)
+app.include_router(public.router)
 
 
 @app.get("/health")
