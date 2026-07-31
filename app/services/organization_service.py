@@ -85,3 +85,26 @@ async def deactivate_organization(db: AsyncSession, organization_id: uuid.UUID) 
     organization = await get_organization_or_404(db, organization_id)
     organization.is_active = False
     await db.commit()
+
+
+async def get_or_create_client_membership(
+    db: AsyncSession, organization_id: uuid.UUID, user: User
+) -> OrganizationMembership:
+    # Anyone can be a customer of any business without an explicit invite —
+    # only staff/admin/owner roles are assigned deliberately. This lets a
+    # brand-new user check availability or book immediately.
+    result = await db.execute(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == user.id,
+        )
+    )
+    membership = result.scalar_one_or_none()
+    if membership is not None:
+        return membership
+
+    membership = OrganizationMembership(user_id=user.id, organization_id=organization_id, role=MembershipRole.CLIENT)
+    db.add(membership)
+    await db.commit()
+    await db.refresh(membership)
+    return membership

@@ -10,6 +10,7 @@ from app.core.security import decode_token
 from app.models.enums import MembershipRole
 from app.models.membership import OrganizationMembership
 from app.models.user import User
+from app.services.organization_service import get_or_create_client_membership as _get_or_create_client_membership
 
 bearer_scheme = HTTPBearer()
 
@@ -65,3 +66,14 @@ def require_role(*allowed_roles: MembershipRole):
         return membership
 
     return dependency
+
+
+async def get_or_create_client_membership(
+    organization_id: uuid.UUID = Path(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> OrganizationMembership:
+    """Customer-facing counterpart to get_membership: any authenticated user
+    can check availability or book at any organization without an explicit
+    invite, becoming a CLIENT member on first contact."""
+    return await _get_or_create_client_membership(db, organization_id, current_user)

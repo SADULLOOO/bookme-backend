@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -25,6 +25,17 @@ class Booking(UUIDPKMixin, TimestampMixin, Base):
 
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Snapshotted from the Service at booking time, so a later change to the
+    # service's buffer settings never retroactively alters past bookings.
+    buffer_before_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    buffer_after_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    # start_time/end_time widened by the buffers above, computed in Python at
+    # booking time. Postgres won't allow a GENERATED column to do this itself
+    # (timestamptz +/- interval is only STABLE, not IMMUTABLE), so these are
+    # plain stored columns that the DB-level anti-double-booking EXCLUDE
+    # constraint (see migration) indexes directly via tstzrange(...).
+    blocked_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    blocked_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[BookingStatus] = mapped_column(Enum(BookingStatus, name="booking_status"), default=BookingStatus.PENDING)
     notes: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     cancellation_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
