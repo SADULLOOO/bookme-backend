@@ -29,6 +29,7 @@ class ServiceCreate(BaseModel):
     currency: str = Field(default="USD", min_length=3, max_length=3)
     buffer_before_minutes: int = Field(default=0, ge=0, le=240)
     buffer_after_minutes: int = Field(default=0, ge=0, le=240)
+    deposit_amount: Decimal | None = Field(default=None, ge=0)
     custom_fields: dict[str, Any] | None = None
 
 
@@ -42,6 +43,7 @@ class ServiceUpdate(BaseModel):
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     buffer_before_minutes: int | None = Field(default=None, ge=0, le=240)
     buffer_after_minutes: int | None = Field(default=None, ge=0, le=240)
+    deposit_amount: Decimal | None = Field(default=None, ge=0)
     custom_fields: dict[str, Any] | None = None
     is_active: bool | None = None
 
@@ -60,6 +62,7 @@ class ServiceOut(BaseModel):
     currency: str
     buffer_before_minutes: int
     buffer_after_minutes: int
+    deposit_amount: Decimal | None
     custom_fields: dict[str, Any] | None
     is_active: bool
     created_at: datetime

@@ -40,6 +40,9 @@ class Service(UUIDPKMixin, TimestampMixin, Base):
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     buffer_before_minutes: Mapped[int] = mapped_column(Integer, default=0)
     buffer_after_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    # When set, booking this service requires paying this amount (in `currency`)
+    # upfront via Stripe before the booking is confirmed.
+    deposit_amount: Mapped[Optional[float]] = mapped_column(Numeric(10, 2), nullable=True)
     custom_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 

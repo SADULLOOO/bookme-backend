@@ -14,3 +14,6 @@ jinja2==3.1.5
 email-validator==2.2.0
 tzdata==2025.2
 apscheduler==3.11.0
+slowapi==0.1.9
+anthropic==0.69.0
+stripe==11.1.1

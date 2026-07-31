@@ -32,9 +32,11 @@ class NotificationChannel(str, enum.Enum):
 class NotificationEvent(str, enum.Enum):
     BOOKING_CREATED = "booking_created"
     BOOKING_REMINDER = "booking_reminder"
+    BOOKING_REMINDER_EARLY = "booking_reminder_early"
     BOOKING_CANCELLED = "booking_cancelled"
     EMAIL_CONFIRMATION = "email_confirmation"
     PASSWORD_RESET = "password_reset"
+    WAITLIST_AVAILABLE = "waitlist_available"
 
 
 class NotificationStatus(str, enum.Enum):
@@ -46,3 +48,18 @@ class NotificationStatus(str, enum.Enum):
 class OtpPurpose(str, enum.Enum):
     EMAIL_CONFIRM = "email_confirm"
     PASSWORD_RESET = "password_reset"
+
+
+class WaitlistStatus(str, enum.Enum):
+    WAITING = "waiting"
+    NOTIFIED = "notified"
+    CONVERTED = "converted"
+    CANCELLED = "cancelled"
+
+
+class DepositStatus(str, enum.Enum):
+    NOT_REQUIRED = "not_required"
+    PENDING = "pending"
+    PAID = "paid"
+    FAILED = "failed"
+    REFUNDED = "refunded"

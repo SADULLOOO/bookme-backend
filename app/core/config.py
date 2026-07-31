@@ -28,6 +28,12 @@ class Settings(BaseSettings):
 
     reminder_lead_minutes: int = 60
     reminder_check_interval_minutes: int = 5
+    high_risk_reminder_lead_minutes: int = 1440
+
+    anthropic_api_key: str | None = None
+
+    stripe_secret_key: str | None = None
+    stripe_webhook_secret: str | None = None
 
 
 settings = Settings()

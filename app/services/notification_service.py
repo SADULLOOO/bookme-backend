@@ -15,7 +15,7 @@ from app.models.notification import Notification
 from app.models.service import Service
 from app.models.staff import StaffProfile
 from app.models.user import User
-from app.services import email_service
+from app.services import email_service, risk_service, waitlist_service
 
 
 class _BookingContext:
@@ -103,43 +103,86 @@ async def notify_booking_cancelled(booking_id: uuid.UUID, reason: str | None) ->
         except Exception:
             await _record_notification(db, booking_id, ctx.client.id, NotificationEvent.BOOKING_CANCELLED, False)
 
+        match = await waitlist_service.find_and_notify_match(db, ctx.booking)
+        if match is not None:
+            waitlisted_user = await db.get(User, match.client_id)
+            if waitlisted_user is not None:
+                waitlist_context = {
+                    "client_name": waitlisted_user.full_name,
+                    "service_name": ctx.service.name,
+                    "branch_name": ctx.branch.name,
+                    "waitlist_date": match.date.strftime("%A, %B %d"),
+                }
+                try:
+                    await email_service.send_waitlist_available_email(waitlisted_user.email, **waitlist_context)
+                    await _record_notification(
+                        db, booking_id, waitlisted_user.id, NotificationEvent.WAITLIST_AVAILABLE, True
+                    )
+                except Exception:
+                    await _record_notification(
+                        db, booking_id, waitlisted_user.id, NotificationEvent.WAITLIST_AVAILABLE, False
+                    )
+
+
+async def _send_window_reminders(
+    db: AsyncSession, now: datetime, lead_minutes: int, event: NotificationEvent, high_risk_only: bool
+) -> int:
+    window_end = now + timedelta(minutes=lead_minutes)
+    result = await db.execute(
+        select(Booking).where(
+            Booking.status == BookingStatus.CONFIRMED,
+            Booking.start_time > now,
+            Booking.start_time <= window_end,
+        )
+    )
+    candidates = list(result.scalars().all())
+
+    sent = 0
+    for booking in candidates:
+        existing = await db.execute(
+            select(Notification.id).where(
+                Notification.booking_id == booking.id,
+                Notification.event_type == event,
+            )
+        )
+        if existing.scalar_one_or_none() is not None:
+            continue
+
+        if high_risk_only:
+            risk = await risk_service.get_client_no_show_risk(db, booking.organization_id, booking.client_id)
+            if not risk.is_high:
+                continue
+
+        ctx = await _load_context(db, booking.id)
+        if ctx is None:
+            continue
+        try:
+            await email_service.send_booking_reminder_email(ctx.client.email, **ctx.email_context())
+            await _record_notification(db, booking.id, ctx.client.id, event, True)
+            sent += 1
+        except Exception:
+            await _record_notification(db, booking.id, ctx.client.id, event, False)
+
+    return sent
+
 
 async def send_due_reminders() -> int:
     """Send reminder emails for confirmed bookings starting within the reminder
     window that haven't already gotten one. Runs on its own schedule (see
-    app/core/scheduler.py), not tied to any HTTP request. Returns count sent."""
-    sent = 0
+    app/core/scheduler.py), not tied to any HTTP request. Clients with a high
+    no-show risk score (see risk_service) additionally get an earlier
+    heads-up reminder, on top of the standard one everyone gets. Returns
+    total count sent across both windows."""
     async with AsyncSessionLocal() as db:
         now = datetime.now(timezone.utc)
-        window_end = now + timedelta(minutes=settings.reminder_lead_minutes)
-
-        result = await db.execute(
-            select(Booking).where(
-                Booking.status == BookingStatus.CONFIRMED,
-                Booking.start_time > now,
-                Booking.start_time <= window_end,
-            )
+        standard_sent = await _send_window_reminders(
+            db, now, settings.reminder_lead_minutes, NotificationEvent.BOOKING_REMINDER, high_risk_only=False
         )
-        candidates = list(result.scalars().all())
-
-        for booking in candidates:
-            existing = await db.execute(
-                select(Notification.id).where(
-                    Notification.booking_id == booking.id,
-                    Notification.event_type == NotificationEvent.BOOKING_REMINDER,
-                )
-            )
-            if existing.scalar_one_or_none() is not None:
-                continue
-
-            ctx = await _load_context(db, booking.id)
-            if ctx is None:
-                continue
-            try:
-                await email_service.send_booking_reminder_email(ctx.client.email, **ctx.email_context())
-                await _record_notification(db, booking.id, ctx.client.id, NotificationEvent.BOOKING_REMINDER, True)
-                sent += 1
-            except Exception:
-                await _record_notification(db, booking.id, ctx.client.id, NotificationEvent.BOOKING_REMINDER, False)
-
-    return sent
+        early_sent = await _send_window_reminders(
+            db,
+            now,
+            settings.high_risk_reminder_lead_minutes,
+            NotificationEvent.BOOKING_REMINDER_EARLY,
+            high_risk_only=True,
+        )
+    return standard_sent + early_sent

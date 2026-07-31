@@ -1,11 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import limiter
 from app.core.security import create_access_token, create_refresh_token, decode_token
 from app.models.enums import OtpPurpose
 from app.models.user import User
@@ -32,7 +33,10 @@ def _issue_tokens(user: User) -> TokenResponse:
 
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-async def register(data: UserCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+@limiter.limit("5/hour")
+async def register(
+    request: Request, data: UserCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)
+):
     user = await auth_service.register_user(db, data)
     code = await otp_service.issue_otp(
         db, user, OtpPurpose.EMAIL_CONFIRM, settings.email_confirm_code_expire_minutes
@@ -42,7 +46,8 @@ async def register(data: UserCreate, background_tasks: BackgroundTasks, db: Asyn
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(data: LoginRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/minute")
+async def login(request: Request, data: LoginRequest, db: AsyncSession = Depends(get_db)):
     user = await auth_service.authenticate_user(db, data.email, data.password)
     return _issue_tokens(user)
 
@@ -70,13 +75,18 @@ async def me(current_user: User = Depends(get_current_user)):
 
 
 @router.post("/confirm-email", response_model=UserOut)
-async def confirm_email_endpoint(data: EmailConfirmRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/minute")
+async def confirm_email_endpoint(request: Request, data: EmailConfirmRequest, db: AsyncSession = Depends(get_db)):
     return await auth_service.confirm_email(db, data.email, data.code)
 
 
 @router.post("/resend-confirmation", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("3/minute")
 async def resend_confirmation(
-    data: ResendConfirmationRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)
+    request: Request,
+    data: ResendConfirmationRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
 ):
     user = await auth_service.get_user_by_email(db, data.email)
     if user is not None and not user.is_email_verified:
@@ -88,8 +98,12 @@ async def resend_confirmation(
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("5/minute")
 async def forgot_password(
-    data: ForgotPasswordRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)
+    request: Request,
+    data: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
 ):
     user = await auth_service.get_user_by_email(db, data.email)
     if user is not None:
@@ -101,11 +115,15 @@ async def forgot_password(
 
 
 @router.post("/verify-reset-code", response_model=VerifyResetCodeResponse)
-async def verify_reset_code_endpoint(data: VerifyResetCodeRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/minute")
+async def verify_reset_code_endpoint(
+    request: Request, data: VerifyResetCodeRequest, db: AsyncSession = Depends(get_db)
+):
     reset_token = await auth_service.verify_reset_code(db, data.email, data.code)
     return VerifyResetCodeResponse(reset_token=reset_token)
 
 
 @router.post("/reset-password", response_model=UserOut)
-async def reset_password_endpoint(data: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit("5/minute")
+async def reset_password_endpoint(request: Request, data: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
     return await auth_service.reset_password(db, data.reset_token, data.new_password)

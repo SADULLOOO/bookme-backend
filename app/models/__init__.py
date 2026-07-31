@@ -8,6 +8,7 @@ from app.models.schedule import WorkingHours, ScheduleException
 from app.models.booking import Booking
 from app.models.notification import Notification
 from app.models.otp import OtpCode
+from app.models.waitlist import WaitlistEntry
 
 __all__ = [
     "Organization",
@@ -23,4 +24,5 @@ __all__ = [
     "Booking",
     "Notification",
     "OtpCode",
+    "WaitlistEntry",
 ]

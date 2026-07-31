@@ -68,3 +68,9 @@ async def send_booking_reminder_email(to_email: str, **context) -> None:
     template = _jinja_env.get_template("booking_reminder.html")
     html = template.render(**context)
     await send_email(to_email, f"Reminder: {context['service_name']} coming up", html)
+
+
+async def send_waitlist_available_email(to_email: str, **context) -> None:
+    template = _jinja_env.get_template("waitlist_available.html")
+    html = template.render(**context)
+    await send_email(to_email, f"A slot opened up for {context['service_name']}", html)
