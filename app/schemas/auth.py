@@ -49,3 +49,11 @@ class VerifyResetCodeResponse(BaseModel):
 class ResetPasswordRequest(BaseModel):
     reset_token: str
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class EmailChangeRequest(BaseModel):
+    new_email: EmailStr
+
+
+class EmailChangeConfirmRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")

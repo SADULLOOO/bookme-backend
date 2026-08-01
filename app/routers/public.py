@@ -8,11 +8,39 @@ from app.core.database import get_db
 from app.core.rate_limit import limiter
 from app.schemas.branch import BranchOut
 from app.schemas.organization import OrganizationOut
-from app.schemas.public import PublicStaffOut
+from app.schemas.public import PublicOrganizationSummary, PublicStaffOut
 from app.schemas.service import ServiceOut
-from app.services import public_service
+from app.services import public_service, review_service
 
 router = APIRouter(prefix="/public/organizations", tags=["public"])
+
+
+@router.get("", response_model=List[PublicOrganizationSummary])
+@limiter.limit("60/minute")
+async def search_organizations(
+    request: Request,
+    q: str | None = Query(default=None, min_length=1, max_length=100),
+    business_type: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+):
+    organizations = await public_service.search_organizations(db, q, business_type, limit, offset)
+    org_ids = [org.id for org in organizations]
+    ratings = await review_service.get_org_rating_summaries(db, org_ids)
+    locations = await public_service.get_primary_branch_locations(db, org_ids)
+    return [
+        PublicOrganizationSummary(
+            id=org.id,
+            name=org.name,
+            slug=org.slug,
+            business_type=org.business_type,
+            location=locations.get(org.id),
+            average_rating=ratings.get(org.id, (None, 0))[0],
+            review_count=ratings.get(org.id, (None, 0))[1],
+        )
+        for org in organizations
+    ]
 
 
 @router.get("/{slug}", response_model=OrganizationOut)

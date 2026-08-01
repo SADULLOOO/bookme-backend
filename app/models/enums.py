@@ -48,6 +48,7 @@ class NotificationStatus(str, enum.Enum):
 class OtpPurpose(str, enum.Enum):
     EMAIL_CONFIRM = "email_confirm"
     PASSWORD_RESET = "password_reset"
+    EMAIL_CHANGE = "email_change"
 
 
 class WaitlistStatus(str, enum.Enum):

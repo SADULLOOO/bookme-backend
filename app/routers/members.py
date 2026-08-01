@@ -54,6 +54,7 @@ async def remove_member(
     organization_id: uuid.UUID,
     membership_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    actor: OrganizationMembership = Depends(require_role(MembershipRole.OWNER, MembershipRole.ADMIN)),
+    # Deletion is owner-only — an admin can manage members but not remove them.
+    actor: OrganizationMembership = Depends(require_role(MembershipRole.OWNER)),
 ):
     await member_service.remove_member(db, organization_id, membership_id, actor)

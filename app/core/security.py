@@ -36,8 +36,13 @@ def create_access_token(user_id: uuid.UUID) -> str:
     return _create_token(user_id, "access", timedelta(minutes=settings.access_token_expire_minutes))
 
 
-def create_refresh_token(user_id: uuid.UUID) -> str:
-    return _create_token(user_id, "refresh", timedelta(days=settings.refresh_token_expire_days))
+def create_refresh_token(user_id: uuid.UUID, token_version: int) -> str:
+    # Embedding the user's current token_version makes logout effective: bumping
+    # it server-side (see auth_service) makes every refresh token issued before
+    # that point fail the "ver" check on /auth/refresh, with no token store needed.
+    return _create_token(
+        user_id, "refresh", timedelta(days=settings.refresh_token_expire_days), extra_claims={"ver": token_version}
+    )
 
 
 def create_password_reset_session_token(user_id: uuid.UUID, password_hash: str) -> str:

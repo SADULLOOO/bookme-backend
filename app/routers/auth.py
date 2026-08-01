@@ -11,6 +11,8 @@ from app.core.security import create_access_token, create_refresh_token, decode_
 from app.models.enums import OtpPurpose
 from app.models.user import User
 from app.schemas.auth import (
+    EmailChangeConfirmRequest,
+    EmailChangeRequest,
     EmailConfirmRequest,
     ForgotPasswordRequest,
     LoginRequest,
@@ -21,15 +23,17 @@ from app.schemas.auth import (
     VerifyResetCodeRequest,
     VerifyResetCodeResponse,
 )
-from app.schemas.user import UserCreate, UserOut
+from app.schemas.user import UserCreate, UserOut, UserUpdate
 from app.services import auth_service, otp_service
-from app.services.email_service import send_confirmation_email, send_password_reset_email
+from app.services.email_service import send_confirmation_email, send_email_change_email, send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 def _issue_tokens(user: User) -> TokenResponse:
-    return TokenResponse(access_token=create_access_token(user.id), refresh_token=create_refresh_token(user.id))
+    return TokenResponse(
+        access_token=create_access_token(user.id), refresh_token=create_refresh_token(user.id, user.token_version)
+    )
 
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -66,12 +70,52 @@ async def refresh(data: RefreshRequest, db: AsyncSession = Depends(get_db)):
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
 
+    if payload.get("ver") != user.token_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This session has been logged out")
+
     return _issue_tokens(user)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    await auth_service.logout(db, current_user)
 
 
 @router.get("/me", response_model=UserOut)
 async def me(current_user: User = Depends(get_current_user)):
     return current_user
+
+
+@router.patch("/me", response_model=UserOut)
+async def update_me(
+    data: UserUpdate, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
+    return await auth_service.update_profile(db, current_user, data)
+
+
+@router.post("/change-email/request", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("3/minute")
+async def request_email_change(
+    request: Request,
+    data: EmailChangeRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    code = await auth_service.request_email_change(db, current_user, data.new_email)
+    background_tasks.add_task(send_email_change_email, data.new_email, current_user.full_name, code)
+    return {"detail": "A confirmation code has been sent to the new email address."}
+
+
+@router.post("/change-email/confirm", response_model=UserOut)
+@limiter.limit("10/minute")
+async def confirm_email_change(
+    request: Request,
+    data: EmailChangeConfirmRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await auth_service.confirm_email_change(db, current_user, data.code)
 
 
 @router.post("/confirm-email", response_model=UserOut)

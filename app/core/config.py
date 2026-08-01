@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     email_confirm_code_expire_minutes: int = 15
     password_reset_code_expire_minutes: int = 10
     password_reset_session_expire_minutes: int = 10
+    email_change_code_expire_minutes: int = 15
 
     smtp_host: str
     smtp_port: int = 587

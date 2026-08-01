@@ -1,6 +1,6 @@
 from typing import List
 
-from sqlalchemy import Boolean, String
+from sqlalchemy import Boolean, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -14,9 +14,18 @@ class User(UUIDPKMixin, TimestampMixin, Base):
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(255))
+    avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Set while an email change is awaiting OTP confirmation; the live `email`
+    # column only flips over once the new address is verified.
+    pending_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Bumped on logout to invalidate every refresh token issued before that
+    # point (embedded as the `ver` claim) — there's no server-side token
+    # store, so this is what makes logout actually revoke sessions.
+    token_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
 
     memberships: Mapped[List["OrganizationMembership"]] = relationship(back_populates="user")
     bookings: Mapped[List["Booking"]] = relationship(back_populates="client")
+    reviews: Mapped[List["Review"]] = relationship(back_populates="client")

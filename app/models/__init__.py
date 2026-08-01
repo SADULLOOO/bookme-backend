@@ -9,6 +9,8 @@ from app.models.booking import Booking
 from app.models.notification import Notification
 from app.models.otp import OtpCode
 from app.models.waitlist import WaitlistEntry
+from app.models.review import Review
+from app.models.chat import ChatConversation, ChatMessage
 
 __all__ = [
     "Organization",
@@ -25,4 +27,7 @@ __all__ = [
     "Notification",
     "OtpCode",
     "WaitlistEntry",
+    "Review",
+    "ChatConversation",
+    "ChatMessage",
 ]

@@ -14,9 +14,11 @@ from app.routers import (
     auth,
     bookings,
     branches,
+    chat,
     members,
     organizations,
     public,
+    reviews,
     schedule,
     services,
     staff,
@@ -58,6 +60,8 @@ app.include_router(waitlist.router)
 app.include_router(analytics.router)
 app.include_router(ai.router)
 app.include_router(webhooks.router)
+app.include_router(reviews.router)
+app.include_router(chat.router)
 
 
 @app.get("/health")

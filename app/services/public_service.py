@@ -1,4 +1,5 @@
 import uuid
+from typing import Sequence
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -52,3 +53,32 @@ async def list_public_staff(
         stmt = stmt.where(StaffProfile.branch_id == branch_id)
     result = await db.execute(stmt)
     return [(row[0], row[1]) for row in result.all()]
+
+
+async def search_organizations(
+    db: AsyncSession, q: str | None, business_type: str | None, limit: int, offset: int
+) -> list[Organization]:
+    stmt = select(Organization).where(Organization.is_active.is_(True))
+    if q:
+        stmt = stmt.where(Organization.name.ilike(f"%{q}%"))
+    if business_type:
+        stmt = stmt.where(Organization.business_type.ilike(business_type))
+    stmt = stmt.order_by(Organization.name).limit(limit).offset(offset)
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def get_primary_branch_locations(
+    db: AsyncSession, organization_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, str | None]:
+    if not organization_ids:
+        return {}
+    result = await db.execute(
+        select(Branch.organization_id, Branch.address)
+        .where(Branch.organization_id.in_(organization_ids), Branch.is_active.is_(True))
+        .order_by(Branch.created_at)
+    )
+    locations: dict[uuid.UUID, str | None] = {}
+    for org_id, address in result.all():
+        locations.setdefault(org_id, address)
+    return locations

@@ -11,6 +11,12 @@ class UserCreate(BaseModel):
     phone: str | None = None
 
 
+class UserUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    phone: str | None = Field(default=None, max_length=32)
+    avatar_url: str | None = Field(default=None, max_length=500)
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -18,6 +24,7 @@ class UserOut(BaseModel):
     email: EmailStr
     full_name: str
     phone: str | None
+    avatar_url: str | None
     is_active: bool
     is_email_verified: bool
     created_at: datetime

@@ -52,6 +52,16 @@ async def send_password_reset_email(to_email: str, full_name: str, code: str) ->
     await send_email(to_email, "Reset your BookMe password", html)
 
 
+async def send_email_change_email(to_email: str, full_name: str, code: str) -> None:
+    template = _jinja_env.get_template("confirm_email_change.html")
+    html = template.render(
+        full_name=full_name,
+        code=code,
+        expire_minutes=settings.email_change_code_expire_minutes,
+    )
+    await send_email(to_email, "Confirm your new BookMe email", html)
+
+
 async def send_booking_confirmed_email(to_email: str, **context) -> None:
     template = _jinja_env.get_template("booking_confirmed.html")
     html = template.render(**context)
