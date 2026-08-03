@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -137,8 +137,12 @@ async def permanently_delete_member(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Remove this member first before deleting permanently"
         )
-    await db.delete(membership)
+    # A Core-level DELETE, not db.delete(membership) — the ORM's unit-of-work
+    # doesn't know about the DB's ON DELETE CASCADE on staff_profiles and
+    # tries to null out its NOT NULL membership_id itself instead of letting
+    # Postgres cascade the row away, which fails outright.
     try:
+        await db.execute(delete(OrganizationMembership).where(OrganizationMembership.id == membership_id))
         await db.commit()
     except IntegrityError:
         await db.rollback()
