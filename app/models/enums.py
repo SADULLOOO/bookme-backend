@@ -64,3 +64,39 @@ class DepositStatus(str, enum.Enum):
     PAID = "paid"
     FAILED = "failed"
     REFUNDED = "refunded"
+
+
+class NotificationKind(str, enum.Enum):
+    """In-app notification-center event types — distinct from NotificationEvent,
+    which tracks outbound email delivery, not what shows in a user's bell."""
+
+    BOOKING_CREATED = "booking_created"
+    BOOKING_CONFIRMED = "booking_confirmed"
+    BOOKING_CANCELLED = "booking_cancelled"
+    BOOKING_COMPLETED = "booking_completed"
+    NEW_MESSAGE = "new_message"
+    WAITLIST_AVAILABLE = "waitlist_available"
+    REVIEW_RECEIVED = "review_received"
+    ROLE_CHANGED = "role_changed"
+    STAFF_INVITED = "staff_invited"
+    PHONE_SHARE_REQUESTED = "phone_share_requested"
+    PHONE_SHARE_RESPONDED = "phone_share_responded"
+    STAFF_APPLICATION_RECEIVED = "staff_application_received"
+    STAFF_APPLICATION_APPROVED = "staff_application_approved"
+    STAFF_APPLICATION_REJECTED = "staff_application_rejected"
+    BUSINESS_APPLICATION_RECEIVED = "business_application_received"
+    BUSINESS_APPLICATION_APPROVED = "business_application_approved"
+    BUSINESS_APPLICATION_REJECTED = "business_application_rejected"
+    STAFF_HIRED_PLATFORM_NOTICE = "staff_hired_platform_notice"
+
+
+class PhoneShareStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    DECLINED = "declined"
+
+
+class ApplicationStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"

@@ -19,6 +19,13 @@ async def _validate_branch_in_org(db: AsyncSession, organization_id: uuid.UUID, 
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Branch does not belong to this organization")
 
 
+async def get_own_staff_id(db: AsyncSession, membership: OrganizationMembership) -> uuid.UUID | None:
+    """Resolves the StaffProfile.id tied to a STAFF-role membership. Not a
+    lazy `membership.staff_profile` access — that relationship isn't
+    eager-loaded by get_membership() and would raise MissingGreenlet here."""
+    return await db.scalar(select(StaffProfile.id).where(StaffProfile.membership_id == membership.id))
+
+
 async def create_staff(
     db: AsyncSession, organization_id: uuid.UUID, data: StaffCreate
 ) -> tuple[StaffProfile, User]:

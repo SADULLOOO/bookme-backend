@@ -6,10 +6,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.booking import Booking
-from app.models.enums import BookingStatus
+from app.models.enums import BookingStatus, NotificationKind
+from app.models.membership import OrganizationMembership
 from app.models.review import Review
+from app.models.service import Service
+from app.models.staff import StaffProfile
 from app.models.user import User
 from app.schemas.review import RatingSummary, ReviewCreate, ReviewListOut, ReviewOut
+from app.services import notification_hub
 
 
 def _display_name(full_name: str) -> str:
@@ -58,6 +62,29 @@ async def create_review(db: AsyncSession, client: User, data: ReviewCreate) -> R
     db.add(review)
     await db.commit()
     await db.refresh(review)
+
+    result = await db.execute(
+        select(User.id)
+        .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+        .join(StaffProfile, StaffProfile.membership_id == OrganizationMembership.id)
+        .where(StaffProfile.id == booking.staff_id)
+    )
+    staff_user_id = result.scalar_one_or_none()
+    if staff_user_id is not None:
+        service = await db.get(Service, booking.service_id)
+        stars = "★" * data.rating + "☆" * (5 - data.rating)
+        await notification_hub.push(
+            db,
+            staff_user_id,
+            NotificationKind.REVIEW_RECEIVED,
+            "New review",
+            f"{stars} for {service.name if service else 'your service'}",
+            link="/app/dashboard",
+            title_key="notif.reviewReceived.title",
+            body_key="notif.reviewReceived.body",
+            params={"stars": stars, "service": service.name if service else ""},
+        )
+
     return _to_review_out(review, client)
 
 
@@ -89,6 +116,20 @@ async def list_reviews_for_organization(db: AsyncSession, organization_id: uuid.
     summary = await _rating_summary(db, Review.organization_id == organization_id)
     reviews = await _list_reviews(db, Review.organization_id == organization_id)
     return ReviewListOut(summary=summary, reviews=reviews)
+
+
+async def get_staff_rating_summaries(
+    db: AsyncSession, staff_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, tuple[float | None, int]]:
+    if not staff_ids:
+        return {}
+    stmt = (
+        select(Review.staff_id, func.avg(Review.rating), func.count(Review.id))
+        .where(Review.staff_id.in_(staff_ids))
+        .group_by(Review.staff_id)
+    )
+    result = await db.execute(stmt)
+    return {row[0]: (float(row[1]) if row[1] is not None else None, row[2]) for row in result.all()}
 
 
 async def get_org_rating_summaries(

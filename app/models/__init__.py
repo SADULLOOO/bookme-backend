@@ -11,6 +11,9 @@ from app.models.otp import OtpCode
 from app.models.waitlist import WaitlistEntry
 from app.models.review import Review
 from app.models.chat import ChatConversation, ChatMessage
+from app.models.user_notification import UserNotification
+from app.models.phone_share import PhoneShareRequest
+from app.models.application import StaffApplication, BusinessApplication
 
 __all__ = [
     "Organization",
@@ -30,4 +33,8 @@ __all__ = [
     "Review",
     "ChatConversation",
     "ChatMessage",
+    "UserNotification",
+    "PhoneShareRequest",
+    "StaffApplication",
+    "BusinessApplication",
 ]

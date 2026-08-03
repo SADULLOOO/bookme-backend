@@ -5,14 +5,19 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.booking import Booking
 from app.models.chat import ChatConversation, ChatMessage
-from app.models.enums import MembershipRole
+from app.models.enums import MembershipRole, NotificationKind
 from app.models.membership import OrganizationMembership
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.chat import ChatConversationOut, ChatMessageOut
+from app.services import notification_hub, staff_service
 
 STAFF_ROLES = (MembershipRole.STAFF, MembershipRole.ADMIN, MembershipRole.OWNER)
+# Chat notifications go to the people most likely to actually respond — not
+# every staff member, who may not own client communication.
+NOTIFY_ROLES = (MembershipRole.OWNER, MembershipRole.ADMIN)
 
 
 def _to_message_out(message: ChatMessage, sender: User) -> ChatMessageOut:
@@ -36,20 +41,42 @@ async def get_conversation_or_404(db: AsyncSession, conversation_id: uuid.UUID) 
 
 
 async def resolve_access(db: AsyncSession, user: User, conversation: ChatConversation) -> MembershipRole | None:
-    """The role `user` is acting under in this thread, or None if they can't see it."""
+    """The role `user` is acting under in this thread, or None if they can't see it.
+
+    OWNER/ADMIN can see every conversation for their organization. A STAFF
+    member can only see conversations with clients they've actually served
+    (i.e. have a booking with) at that organization — otherwise every staffer
+    could read every other staffer's client conversations."""
     if user.id == conversation.client_id:
         return MembershipRole.CLIENT
 
     result = await db.execute(
-        select(OrganizationMembership.role).where(
+        select(OrganizationMembership).where(
             OrganizationMembership.organization_id == conversation.organization_id,
             OrganizationMembership.user_id == user.id,
             OrganizationMembership.is_active.is_(True),
             OrganizationMembership.role.in_(STAFF_ROLES),
         )
     )
-    role = result.scalar_one_or_none()
-    return role
+    membership = result.scalar_one_or_none()
+    if membership is None:
+        return None
+    if membership.role in (MembershipRole.OWNER, MembershipRole.ADMIN):
+        return membership.role
+
+    own_staff_id = await staff_service.get_own_staff_id(db, membership)
+    if own_staff_id is None:
+        return None
+    has_relationship = await db.scalar(
+        select(Booking.id)
+        .where(
+            Booking.organization_id == conversation.organization_id,
+            Booking.staff_id == own_staff_id,
+            Booking.client_id == conversation.client_id,
+        )
+        .limit(1)
+    )
+    return membership.role if has_relationship is not None else None
 
 
 async def require_access(db: AsyncSession, user: User, conversation: ChatConversation) -> MembershipRole:
@@ -93,6 +120,42 @@ async def create_message(
     return _to_message_out(message, sender)
 
 
+async def notify_new_message(db: AsyncSession, conversation: ChatConversation, message: ChatMessageOut) -> None:
+    """Bell notification for the side that didn't send this message — the
+    live WebSocket push in the chat UI only reaches someone who has the
+    chat page open, this is what reaches them everywhere else."""
+    organization = await db.get(Organization, conversation.organization_id)
+    org_name = organization.name if organization else "a business"
+    preview = message.body if len(message.body) <= 120 else message.body[:117] + "…"
+
+    if message.sender_role == MembershipRole.CLIENT:
+        result = await db.execute(
+            select(User.id)
+            .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+            .where(
+                OrganizationMembership.organization_id == conversation.organization_id,
+                OrganizationMembership.role.in_(NOTIFY_ROLES),
+                OrganizationMembership.is_active.is_(True),
+            )
+        )
+        for (recipient_id,) in result.all():
+            await notification_hub.push(
+                db, recipient_id, NotificationKind.NEW_MESSAGE, f"New message — {message.sender_name}", preview,
+                link="/app/chat",
+                title_key="notif.newMessage.title",
+                params={"sender": message.sender_name},
+                # Body is the sender's own message text — not app copy, so it
+                # isn't run through a translation template, just shown as-is.
+            )
+    else:
+        await notification_hub.push(
+            db, conversation.client_id, NotificationKind.NEW_MESSAGE, f"{org_name} replied", preview,
+            link="/app/chat",
+            title_key="notif.ownerReplied.title",
+            params={"org": org_name},
+        )
+
+
 async def list_messages(
     db: AsyncSession, conversation_id: uuid.UUID, limit: int = 50, offset: int = 0
 ) -> list[ChatMessageOut]:
@@ -109,7 +172,7 @@ async def list_messages(
     return [_to_message_out(message, sender) for message, sender in rows]
 
 
-async def mark_read(db: AsyncSession, conversation: ChatConversation, viewer_role: MembershipRole) -> None:
+async def mark_read(db: AsyncSession, conversation: ChatConversation, viewer_role: MembershipRole) -> datetime | None:
     # A client marks staff-side messages read; staff/admin/owner mark the
     # client's messages read. Read state isn't tracked per-individual staffer.
     other_side_is_client = viewer_role != MembershipRole.CLIENT
@@ -122,9 +185,12 @@ async def mark_read(db: AsyncSession, conversation: ChatConversation, viewer_rol
     )
     result = await db.execute(stmt)
     now = datetime.now(timezone.utc)
+    marked = False
     for message in result.scalars():
         message.read_at = now
+        marked = True
     await db.commit()
+    return now if marked else None
 
 
 async def _unread_count(db: AsyncSession, conversation_id: uuid.UUID, from_roles: tuple[MembershipRole, ...]) -> int:
@@ -173,14 +239,26 @@ async def list_conversations_for_client(db: AsyncSession, client: User) -> list[
 
 
 async def list_conversations_for_organization(
-    db: AsyncSession, organization_id: uuid.UUID
+    db: AsyncSession, organization_id: uuid.UUID, staff_id: uuid.UUID | None = None
 ) -> list[ChatConversationOut]:
-    result = await db.execute(
+    """`staff_id` scopes the inbox to conversations with clients that staffer
+    has actually booked — pass None for OWNER/ADMIN, who see every
+    conversation for the organization."""
+    stmt = (
         select(ChatConversation, User)
         .join(User, ChatConversation.client_id == User.id)
         .where(ChatConversation.organization_id == organization_id)
-        .order_by(ChatConversation.last_message_at.desc().nulls_last())
     )
+    if staff_id is not None:
+        stmt = stmt.where(
+            ChatConversation.client_id.in_(
+                select(Booking.client_id).where(
+                    Booking.organization_id == organization_id, Booking.staff_id == staff_id
+                )
+            )
+        )
+    stmt = stmt.order_by(ChatConversation.last_message_at.desc().nulls_last())
+    result = await db.execute(stmt)
     organization = await db.get(Organization, organization_id)
     out = []
     for conversation, client in result.all():

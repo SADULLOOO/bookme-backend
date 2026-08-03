@@ -9,7 +9,7 @@ from app.core.dependencies import get_current_user, get_membership, require_role
 from app.models.enums import MembershipRole
 from app.models.membership import OrganizationMembership
 from app.models.user import User
-from app.schemas.organization import OrganizationCreate, OrganizationOut, OrganizationUpdate
+from app.schemas.organization import OrganizationCreate, OrganizationOut, OrganizationUpdate, OrganizationWithRoleOut
 from app.services import organization_service
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
@@ -24,12 +24,16 @@ async def create_organization(
     return await organization_service.create_organization(db, data, current_user)
 
 
-@router.get("", response_model=List[OrganizationOut])
+@router.get("", response_model=List[OrganizationWithRoleOut])
 async def list_my_organizations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await organization_service.list_user_organizations(db, current_user)
+    rows = await organization_service.list_user_organizations(db, current_user)
+    return [
+        OrganizationWithRoleOut(**OrganizationOut.model_validate(org).model_dump(), role=role, staff_id=staff_id)
+        for org, role, staff_id in rows
+    ]
 
 
 @router.get("/{organization_id}", response_model=OrganizationOut)

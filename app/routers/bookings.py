@@ -19,7 +19,7 @@ from app.schemas.booking import (
     RecurringBookingResult,
 )
 from app.schemas.risk import NoShowRiskOut
-from app.services import booking_service, notification_service, risk_service
+from app.services import booking_service, notification_service, risk_service, staff_service
 
 router = APIRouter(prefix="/organizations/{organization_id}/bookings", tags=["bookings"])
 
@@ -74,7 +74,15 @@ async def list_bookings(
     db: AsyncSession = Depends(get_db),
     membership: OrganizationMembership = Depends(get_membership),
 ):
-    if membership.role in (MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.STAFF):
+    if membership.role == MembershipRole.STAFF:
+        # Staff can only ever see their own bookings — force-scope regardless
+        # of any client-supplied staff_id, so one staff member can't read
+        # another's schedule by editing the query string.
+        own_staff_id = await staff_service.get_own_staff_id(db, membership)
+        if own_staff_id is None:
+            return []
+        return await booking_service.list_bookings_for_org(db, organization_id, own_staff_id)
+    if membership.role in (MembershipRole.OWNER, MembershipRole.ADMIN):
         return await booking_service.list_bookings_for_org(db, organization_id, staff_id)
     return await booking_service.list_bookings_for_client(db, organization_id, current_user.id)
 
@@ -132,6 +140,21 @@ async def cancel_booking(
     cancelled = await booking_service.cancel_booking(db, organization_id, booking_id, data.reason)
     background_tasks.add_task(notification_service.notify_booking_cancelled, cancelled.id, data.reason)
     return cancelled
+
+
+@router.post("/{booking_id}/complete", response_model=BookingOut)
+async def complete_booking(
+    organization_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    membership: OrganizationMembership = Depends(
+        require_role(MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.STAFF)
+    ),
+):
+    completed = await booking_service.complete_booking(db, organization_id, booking_id)
+    background_tasks.add_task(notification_service.notify_booking_completed, completed.id)
+    return completed
 
 
 @router.post("/series/{series_id}/cancel", response_model=List[BookingOut])

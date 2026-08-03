@@ -10,6 +10,7 @@ from app.core.ws_manager import chat_connections
 from app.models.chat import ChatConversation
 from app.models.enums import MembershipRole
 from app.models.membership import OrganizationMembership
+from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.chat import (
     ChatConversationCreate,
@@ -18,7 +19,7 @@ from app.schemas.chat import (
     ChatMessageListOut,
     ChatMessageOut,
 )
-from app.services import chat_service
+from app.services import chat_service, staff_service
 
 router = APIRouter(tags=["chat"])
 
@@ -52,7 +53,12 @@ async def organization_inbox(
         require_role(MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.STAFF)
     ),
 ):
-    return await chat_service.list_conversations_for_organization(db, organization_id)
+    staff_id = None
+    if membership.role == MembershipRole.STAFF:
+        staff_id = await staff_service.get_own_staff_id(db, membership)
+        if staff_id is None:
+            return []
+    return await chat_service.list_conversations_for_organization(db, organization_id, staff_id)
 
 
 @router.get("/chat/conversations/{conversation_id}/messages", response_model=ChatMessageListOut)
@@ -67,8 +73,12 @@ async def get_messages(
     await chat_service.require_access(db, current_user, conversation)
     messages = await chat_service.list_messages(db, conversation_id, limit, offset)
 
-    organization = conversation.organization
-    client = conversation.client
+    # Explicit lookups, not `conversation.organization` / `.client` — those
+    # are lazy-loaded relationships, and this session is async: touching a
+    # not-yet-loaded relationship outside an awaited load blows up with
+    # "MissingGreenlet" instead of quietly lazy-loading like sync SQLAlchemy.
+    organization = await db.get(Organization, conversation.organization_id)
+    client = await db.get(User, conversation.client_id)
     conversation_out = ChatConversationOut(
         id=conversation.id,
         organization_id=conversation.organization_id,
@@ -92,7 +102,10 @@ async def send_message(
     conversation = await chat_service.get_conversation_or_404(db, conversation_id)
     role = await chat_service.require_access(db, current_user, conversation)
     message = await chat_service.create_message(db, conversation, current_user, role, data.body)
-    await chat_connections.broadcast(conversation_id, message.model_dump(mode="json"))
+    await chat_connections.broadcast(
+        conversation_id, {"type": "message", "message": message.model_dump(mode="json")}
+    )
+    await chat_service.notify_new_message(db, conversation, message)
     return message
 
 
@@ -104,7 +117,17 @@ async def mark_conversation_read(
 ):
     conversation = await chat_service.get_conversation_or_404(db, conversation_id)
     role = await chat_service.require_access(db, current_user, conversation)
-    await chat_service.mark_read(db, conversation, role)
+    read_at = await chat_service.mark_read(db, conversation, role)
+    if read_at is not None:
+        await chat_connections.broadcast(
+            conversation_id,
+            {
+                "type": "read",
+                "conversation_id": str(conversation_id),
+                "reader_role": role.value,
+                "read_at": read_at.isoformat(),
+            },
+        )
 
 
 @router.websocket("/ws/chat/{conversation_id}")
@@ -148,7 +171,10 @@ async def chat_websocket(websocket: WebSocket, conversation_id: uuid.UUID):
             async with AsyncSessionLocal() as db:
                 conversation = await chat_service.get_conversation_or_404(db, conversation_id)
                 message = await chat_service.create_message(db, conversation, user, role, body)
-            await chat_connections.broadcast(conversation_id, message.model_dump(mode="json"))
+                await chat_connections.broadcast(
+                    conversation_id, {"type": "message", "message": message.model_dump(mode="json")}
+                )
+                await chat_service.notify_new_message(db, conversation, message)
     except WebSocketDisconnect:
         pass
     finally:

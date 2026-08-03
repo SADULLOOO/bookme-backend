@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.enums import MembershipRole
 from app.models.membership import OrganizationMembership
 from app.models.organization import Organization
+from app.models.staff import StaffProfile
 from app.models.user import User
 from app.schemas.organization import OrganizationCreate, OrganizationUpdate
 
@@ -54,13 +55,16 @@ async def create_organization(db: AsyncSession, data: OrganizationCreate, owner:
     return organization
 
 
-async def list_user_organizations(db: AsyncSession, user: User) -> list[Organization]:
+async def list_user_organizations(
+    db: AsyncSession, user: User
+) -> list[tuple[Organization, MembershipRole, uuid.UUID | None]]:
     result = await db.execute(
-        select(Organization)
+        select(Organization, OrganizationMembership.role, StaffProfile.id)
         .join(OrganizationMembership, OrganizationMembership.organization_id == Organization.id)
+        .outerjoin(StaffProfile, StaffProfile.membership_id == OrganizationMembership.id)
         .where(OrganizationMembership.user_id == user.id, OrganizationMembership.is_active.is_(True))
     )
-    return list(result.scalars().all())
+    return [(row[0], row[1], row[2]) for row in result.all()]
 
 
 async def get_organization_or_404(db: AsyncSession, organization_id: uuid.UUID) -> Organization:

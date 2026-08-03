@@ -9,7 +9,7 @@ from app.models.branch import Branch
 from app.models.membership import OrganizationMembership
 from app.models.organization import Organization
 from app.models.service import Service
-from app.models.staff import StaffProfile
+from app.models.staff import StaffProfile, StaffService
 from app.models.user import User
 
 
@@ -53,6 +53,34 @@ async def list_public_staff(
         stmt = stmt.where(StaffProfile.branch_id == branch_id)
     result = await db.execute(stmt)
     return [(row[0], row[1]) for row in result.all()]
+
+
+async def get_staff_services_map(
+    db: AsyncSession, staff_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[dict]]:
+    """Services each staff member can perform, with per-staff price/duration
+    overrides applied — what the public booking flow needs to skip a separate
+    'pick a service' screen and show bookable services right on the staff card."""
+    if not staff_ids:
+        return {}
+    result = await db.execute(
+        select(StaffService, Service)
+        .join(Service, StaffService.service_id == Service.id)
+        .where(StaffService.staff_id.in_(staff_ids), Service.is_active.is_(True))
+        .order_by(Service.name)
+    )
+    out: dict[uuid.UUID, list[dict]] = {}
+    for link, service in result.all():
+        out.setdefault(link.staff_id, []).append(
+            {
+                "id": service.id,
+                "name": service.name,
+                "duration_minutes": link.duration_override_minutes or service.duration_minutes,
+                "price": link.price_override if link.price_override is not None else service.price,
+                "deposit_amount": service.deposit_amount,
+            }
+        )
+    return out
 
 
 async def search_organizations(

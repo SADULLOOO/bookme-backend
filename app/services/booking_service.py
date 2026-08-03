@@ -236,6 +236,16 @@ async def cancel_booking(
     return booking
 
 
+async def complete_booking(db: AsyncSession, organization_id: uuid.UUID, booking_id: uuid.UUID) -> Booking:
+    booking = await get_booking_or_404(db, organization_id, booking_id)
+    if booking.status != BookingStatus.CONFIRMED:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only a confirmed booking can be marked completed")
+    booking.status = BookingStatus.COMPLETED
+    await db.commit()
+    await db.refresh(booking)
+    return booking
+
+
 async def list_cancellable_series_bookings(
     db: AsyncSession, organization_id: uuid.UUID, series_id: uuid.UUID
 ) -> list[Booking]:

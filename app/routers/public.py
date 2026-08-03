@@ -72,6 +72,9 @@ async def list_staff(
 ):
     organization = await public_service.get_public_organization(db, slug)
     rows = await public_service.list_public_staff(db, organization.id, branch_id)
+    staff_ids = [staff.id for staff, _ in rows]
+    services_map = await public_service.get_staff_services_map(db, staff_ids)
+    ratings = await review_service.get_staff_rating_summaries(db, staff_ids)
     return [
         PublicStaffOut(
             id=staff.id,
@@ -81,6 +84,9 @@ async def list_staff(
             avatar_url=staff.avatar_url,
             calendar_color=staff.calendar_color,
             full_name=user.full_name,
+            average_rating=ratings.get(staff.id, (None, 0))[0],
+            review_count=ratings.get(staff.id, (None, 0))[1],
+            services=services_map.get(staff.id, []),
         )
         for staff, user in rows
     ]

@@ -43,3 +43,40 @@ class ChatConnectionManager:
 
 
 chat_connections = ChatConnectionManager()
+
+
+class UserConnectionManager:
+    """In-process pub/sub keyed by user id, for the notification bell — a
+    user can have this open in more than one tab, so each id maps to a set
+    of sockets, same shape as the chat rooms above."""
+
+    def __init__(self) -> None:
+        self._connections: dict[uuid.UUID, set[WebSocket]] = defaultdict(set)
+
+    async def connect(self, user_id: uuid.UUID, websocket: WebSocket) -> None:
+        await websocket.accept()
+        self._connections[user_id].add(websocket)
+
+    def disconnect(self, user_id: uuid.UUID, websocket: WebSocket) -> None:
+        conns = self._connections.get(user_id)
+        if conns is None:
+            return
+        conns.discard(websocket)
+        if not conns:
+            self._connections.pop(user_id, None)
+
+    async def send_to_user(self, user_id: uuid.UUID, payload: dict) -> None:
+        conns = self._connections.get(user_id)
+        if not conns:
+            return
+        dead: list[WebSocket] = []
+        for ws in conns:
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            conns.discard(ws)
+
+
+user_connections = UserConnectionManager()

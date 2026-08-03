@@ -24,7 +24,7 @@ from app.schemas.auth import (
     VerifyResetCodeResponse,
 )
 from app.schemas.user import UserCreate, UserOut, UserUpdate
-from app.services import auth_service, otp_service
+from app.services import application_service, auth_service, otp_service
 from app.services.email_service import send_confirmation_email, send_email_change_email, send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -42,6 +42,10 @@ async def register(
     request: Request, data: UserCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)
 ):
     user = await auth_service.register_user(db, data)
+    if data.staff_application is not None:
+        await application_service.create_staff_application(db, user, data.staff_application)
+    elif data.business_application is not None:
+        await application_service.create_business_application(db, user, data.business_application)
     code = await otp_service.issue_otp(
         db, user, OtpPurpose.EMAIL_CONFIRM, settings.email_confirm_code_expire_minutes
     )

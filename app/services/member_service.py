@@ -5,9 +5,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import MembershipRole
+from app.models.enums import MembershipRole, NotificationKind
 from app.models.membership import OrganizationMembership
+from app.models.organization import Organization
 from app.models.user import User
+from app.services import notification_hub
 
 PRIVILEGED_ROLES = (MembershipRole.OWNER, MembershipRole.ADMIN)
 
@@ -71,12 +73,31 @@ async def update_member_role(
     membership.role = new_role
     await db.commit()
     await db.refresh(membership)
+
+    organization = await db.get(Organization, organization_id)
+    await notification_hub.push(
+        db,
+        user.id,
+        NotificationKind.ROLE_CHANGED,
+        "Your role changed",
+        f"You're now {new_role.value} at {organization.name if organization else 'this business'}",
+        link="/app/home",
+        title_key="notif.roleChanged.title",
+        body_key="notif.roleChanged.body",
+        params={"role": new_role.value, "org": organization.name if organization else ""},
+    )
+
     return membership, user
 
 
 async def remove_member(
     db: AsyncSession, organization_id: uuid.UUID, membership_id: uuid.UUID, actor: OrganizationMembership
 ) -> None:
+    """Soft-delete — the membership row (and any staff profile / booking
+    history) stays, just deactivated. `is_active=False` already gates every
+    access check in the app (get_membership, org listings, etc.), so this is
+    enough to fully revoke them immediately. Use `permanently_delete_member`
+    for the separate, harder "empty the trash" action."""
     membership, _ = await get_member_or_404(db, organization_id, membership_id)
 
     if actor.role != MembershipRole.OWNER and membership.role in PRIVILEGED_ROLES:
@@ -87,6 +108,35 @@ async def remove_member(
     if membership.role == MembershipRole.OWNER and await _count_owners(db, organization_id) <= 1:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot remove the only owner")
 
+    membership.is_active = False
+    await db.commit()
+
+
+async def restore_member(
+    db: AsyncSession, organization_id: uuid.UUID, membership_id: uuid.UUID, actor: OrganizationMembership
+) -> tuple[OrganizationMembership, User]:
+    membership, user = await get_member_or_404(db, organization_id, membership_id)
+    if actor.role != MembershipRole.OWNER and membership.role in PRIVILEGED_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only an owner can restore an owner/admin member"
+        )
+    membership.is_active = True
+    await db.commit()
+    await db.refresh(membership)
+    return membership, user
+
+
+async def permanently_delete_member(
+    db: AsyncSession, organization_id: uuid.UUID, membership_id: uuid.UUID
+) -> None:
+    """Owner-only, and only reachable on an already-soft-deleted member — see
+    the router. Hard-removes the row; blocked by the DB if booking/review
+    history still references them (ondelete=RESTRICT on those FKs)."""
+    membership, _ = await get_member_or_404(db, organization_id, membership_id)
+    if membership.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Remove this member first before deleting permanently"
+        )
     await db.delete(membership)
     try:
         await db.commit()
@@ -94,5 +144,5 @@ async def remove_member(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Cannot remove this member — they have existing booking history",
+            detail="Cannot permanently delete this member — they have existing booking history",
         )

@@ -11,12 +11,16 @@ from app.core.scheduler import start_scheduler, stop_scheduler
 from app.routers import (
     ai,
     analytics,
+    applications,
     auth,
     bookings,
     branches,
     chat,
     members,
+    notifications,
     organizations,
+    phone_share,
+    platform,
     public,
     reviews,
     schedule,
@@ -62,6 +66,11 @@ app.include_router(ai.router)
 app.include_router(webhooks.router)
 app.include_router(reviews.router)
 app.include_router(chat.router)
+app.include_router(platform.router)
+app.include_router(notifications.router)
+app.include_router(phone_share.org_router)
+app.include_router(phone_share.router)
+app.include_router(applications.router)
 
 
 @app.get("/health")

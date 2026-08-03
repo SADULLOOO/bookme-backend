@@ -3,6 +3,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.models.enums import MembershipRole
+
 
 class OrganizationCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
@@ -33,3 +35,14 @@ class OrganizationOut(BaseModel):
     contact_phone: str | None
     is_active: bool
     created_at: datetime
+
+
+class OrganizationWithRoleOut(OrganizationOut):
+    # Role isn't in the JWT (it's org-scoped, see get_membership), so the
+    # frontend needs it surfaced here to know what a signed-in user can do
+    # in each of their organizations without an owner/admin-only members call.
+    role: MembershipRole
+    # Set only when this user's membership has a staff profile in this org —
+    # lets the frontend scope a staff member's own dashboard (their bookings,
+    # their reviews) without a separate lookup.
+    staff_id: uuid.UUID | None = None
