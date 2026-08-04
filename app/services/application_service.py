@@ -10,7 +10,8 @@ from app.models.branch import Branch
 from app.models.enums import ApplicationStatus, MembershipRole, NotificationKind
 from app.models.membership import OrganizationMembership
 from app.models.organization import Organization
-from app.models.staff import StaffProfile
+from app.models.service import Service
+from app.models.staff import StaffProfile, StaffService
 from app.models.user import User
 from app.schemas.application import BusinessApplicationCreate, StaffApplicationCreate
 from app.schemas.organization import OrganizationCreate
@@ -142,7 +143,18 @@ async def approve_staff_application(
 
     existing_profile = await db.scalar(select(StaffProfile).where(StaffProfile.membership_id == membership.id))
     if existing_profile is None:
-        db.add(StaffProfile(membership_id=membership.id, branch_id=branch_id, title=application.desired_title))
+        new_profile = StaffProfile(membership_id=membership.id, branch_id=branch_id, title=application.desired_title)
+        db.add(new_profile)
+        await db.flush()
+        # New hires start bookable on whatever services the business already
+        # offers — the owner can unassign individual ones from the Services
+        # page afterward, but nothing should require an extra manual step
+        # just to become bookable at all.
+        active_service_ids = await db.scalars(
+            select(Service.id).where(Service.organization_id == organization_id, Service.is_active.is_(True))
+        )
+        for service_id in active_service_ids:
+            db.add(StaffService(staff_id=new_profile.id, service_id=service_id))
 
     application.status = ApplicationStatus.APPROVED
     application.reviewed_by_id = reviewer.id
