@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.application import BusinessApplication, StaffApplication
@@ -207,6 +207,29 @@ async def reject_staff_application(
 # Business applications — apply to list a new business on the platform.
 # ---------------------------------------------------------------------------
 
+MAX_OWNED_BUSINESSES = 3
+
+
+async def _owned_or_pending_business_count(db: AsyncSession, applicant_id: uuid.UUID) -> int:
+    owned = await db.scalar(
+        select(func.count())
+        .select_from(OrganizationMembership)
+        .where(
+            OrganizationMembership.user_id == applicant_id,
+            OrganizationMembership.role == MembershipRole.OWNER,
+            OrganizationMembership.is_active.is_(True),
+        )
+    )
+    pending = await db.scalar(
+        select(func.count())
+        .select_from(BusinessApplication)
+        .where(
+            BusinessApplication.applicant_id == applicant_id,
+            BusinessApplication.status == ApplicationStatus.PENDING,
+        )
+    )
+    return (owned or 0) + (pending or 0)
+
 
 async def create_business_application(
     db: AsyncSession, applicant: User, data: BusinessApplicationCreate
@@ -219,6 +242,12 @@ async def create_business_application(
     )
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You already have a pending business application")
+
+    if await _owned_or_pending_business_count(db, applicant.id) >= MAX_OWNED_BUSINESSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"You can own at most {MAX_OWNED_BUSINESSES} businesses on BookMe",
+        )
 
     application = BusinessApplication(
         applicant_id=applicant.id,
@@ -238,7 +267,7 @@ async def create_business_application(
             NotificationKind.BUSINESS_APPLICATION_RECEIVED,
             f"New business application — {data.business_name}",
             f"{applicant.full_name} wants to list a {data.business_type} business",
-            link="/app/platform",
+            link="/app/platform?tab=applications",
             title_key="notif.businessApplicationReceived.title",
             body_key="notif.businessApplicationReceived.body",
             params={"business": data.business_name, "applicant": applicant.full_name},

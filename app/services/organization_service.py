@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.branch import Branch
 from app.models.enums import MembershipRole
 from app.models.membership import OrganizationMembership
 from app.models.organization import Organization
@@ -50,6 +51,17 @@ async def create_organization(db: AsyncSession, data: OrganizationCreate, owner:
     await db.flush()
 
     db.add(OrganizationMembership(user_id=owner.id, organization_id=organization.id, role=MembershipRole.OWNER))
+    # Every organization needs at least one branch before staff, services, or
+    # bookings can attach to it — without this, a brand-new owner has no way
+    # to add employees at all (the branch picker has nothing to show).
+    db.add(
+        Branch(
+            organization_id=organization.id,
+            name="Main location",
+            timezone=data.timezone,
+            phone=data.contact_phone,
+        )
+    )
     await db.commit()
     await db.refresh(organization)
     return organization
