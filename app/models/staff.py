@@ -1,7 +1,8 @@
 import uuid
-from typing import List
+from datetime import date
+from typing import List, Optional
 
-from sqlalchemy import ForeignKey, Integer, Numeric, String
+from sqlalchemy import Date, ForeignKey, Integer, Numeric, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -20,6 +21,12 @@ class StaffProfile(UUIDPKMixin, TimestampMixin, Base):
     bio: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     calendar_color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Anti-abuse counter for self-service schedule edits (see schedule_service
+    # .enforce_daily_edit_limit) — resets whenever schedule_edit_date is no
+    # longer today. Only applies when STAFF edits their own hours; OWNER/ADMIN
+    # edits are unlimited.
+    schedule_edit_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    schedule_edit_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
 
     membership: Mapped["OrganizationMembership"] = relationship(back_populates="staff_profile")
     branch: Mapped["Branch"] = relationship(back_populates="staff_profiles")

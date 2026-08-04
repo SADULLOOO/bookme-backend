@@ -23,7 +23,13 @@ class StaffApplication(UUIDPKMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE")
     )
     desired_title: Mapped[str] = mapped_column(String(255))
-    experience: Mapped[str] = mapped_column(String(4000))
+    # A real uploaded PDF — free text alone made "Senior" one keystroke away
+    # for anyone, so this is the actual credential the reviewer checks.
+    # Nullable at the DB level only for rows submitted before this field
+    # existed (see UserCreate.phone for the same pattern) — the Create
+    # schema requires it for every new submission.
+    cv_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    experience: Mapped[Optional[str]] = mapped_column(String(4000), nullable=True)
     status: Mapped[ApplicationStatus] = mapped_column(
         Enum(ApplicationStatus, name="application_status", create_type=False), default=ApplicationStatus.PENDING
     )
@@ -52,7 +58,8 @@ class BusinessApplication(UUIDPKMixin, TimestampMixin, Base):
     business_name: Mapped[str] = mapped_column(String(255))
     business_type: Mapped[str] = mapped_column(String(100))
     contact_phone: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    experience: Mapped[str] = mapped_column(String(4000))
+    cv_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    experience: Mapped[Optional[str]] = mapped_column(String(4000), nullable=True)
     status: Mapped[ApplicationStatus] = mapped_column(
         Enum(ApplicationStatus, name="application_status", create_type=False), default=ApplicationStatus.PENDING
     )

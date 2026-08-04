@@ -9,7 +9,8 @@ from app.models.enums import ApplicationStatus
 class StaffApplicationCreate(BaseModel):
     organization_id: uuid.UUID
     desired_title: str = Field(min_length=1, max_length=255)
-    experience: str = Field(min_length=1, max_length=4000)
+    cv_url: str = Field(min_length=1, max_length=500)
+    experience: str | None = Field(default=None, max_length=4000)
 
 
 class StaffApplicationOut(BaseModel):
@@ -21,7 +22,8 @@ class StaffApplicationOut(BaseModel):
     organization_id: uuid.UUID
     organization_name: str
     desired_title: str
-    experience: str
+    cv_url: str | None
+    experience: str | None
     status: ApplicationStatus
     rejection_reason: str | None
     reviewed_at: datetime | None
@@ -36,7 +38,8 @@ class BusinessApplicationCreate(BaseModel):
     business_name: str = Field(min_length=1, max_length=255)
     business_type: str = Field(min_length=1, max_length=100)
     contact_phone: str | None = Field(default=None, max_length=32)
-    experience: str = Field(min_length=1, max_length=4000)
+    cv_url: str = Field(min_length=1, max_length=500)
+    experience: str | None = Field(default=None, max_length=4000)
 
 
 class BusinessApplicationOut(BaseModel):
@@ -48,7 +51,8 @@ class BusinessApplicationOut(BaseModel):
     business_name: str
     business_type: str
     contact_phone: str | None
-    experience: str
+    cv_url: str | None
+    experience: str | None
     status: ApplicationStatus
     rejection_reason: str | None
     created_organization_id: uuid.UUID | None

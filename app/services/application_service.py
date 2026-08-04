@@ -59,6 +59,7 @@ async def create_staff_application(
         applicant_id=applicant.id,
         organization_id=data.organization_id,
         desired_title=data.desired_title,
+        cv_url=data.cv_url,
         experience=data.experience,
     )
     db.add(application)
@@ -254,6 +255,7 @@ async def create_business_application(
         business_name=data.business_name,
         business_type=data.business_type,
         contact_phone=data.contact_phone,
+        cv_url=data.cv_url,
         experience=data.experience,
     )
     db.add(application)

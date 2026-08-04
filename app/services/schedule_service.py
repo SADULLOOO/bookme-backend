@@ -1,11 +1,37 @@
 import uuid
+from datetime import date as date_type
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.schedule import ScheduleException, WorkingHours
+from app.models.staff import StaffProfile
 from app.schemas.schedule import ScheduleExceptionCreate, WorkingHoursCreate, WorkingHoursUpdate
+
+MAX_STAFF_SCHEDULE_EDITS_PER_DAY = 3
+
+
+async def enforce_daily_edit_limit(db: AsyncSession, staff_id: uuid.UUID) -> None:
+    """Only called when a STAFF member is editing their own hours (see
+    schedule.py's require_staff_schedule_access) — OWNER/ADMIN edits skip
+    this entirely. Counts create/update/delete together, resetting at
+    midnight local-to-the-server-clock, per the explicit "3 edits a day,
+    then wait until tomorrow" anti-abuse requirement."""
+    staff = await db.get(StaffProfile, staff_id)
+    if staff is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff profile not found")
+    today = date_type.today()
+    if staff.schedule_edit_date != today:
+        staff.schedule_edit_date = today
+        staff.schedule_edit_count = 0
+    if staff.schedule_edit_count >= MAX_STAFF_SCHEDULE_EDITS_PER_DAY:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"You can only change your schedule {MAX_STAFF_SCHEDULE_EDITS_PER_DAY} times a day — try again tomorrow",
+        )
+    staff.schedule_edit_count += 1
+    await db.commit()
 
 
 async def create_working_hours(db: AsyncSession, staff_id: uuid.UUID, data: WorkingHoursCreate) -> WorkingHours:
