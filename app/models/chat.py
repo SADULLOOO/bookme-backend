@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, UniqueConstraint
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -16,15 +16,32 @@ class ChatConversation(UUIDPKMixin, TimestampMixin, Base):
     # One running thread per client per business — like a DM thread, not a
     # per-booking ticket. Mirrors how a client only ever has one CLIENT
     # membership per organization (see get_or_create_client_membership).
-    __table_args__ = (UniqueConstraint("organization_id", "client_id", name="uq_conversation_org_client"),)
+    # organization_id is nullable for the one exception: a client's thread
+    # with platform support (any platform admin can see/answer it) has no
+    # business behind it at all — that gets its own one-per-client index.
+    __table_args__ = (
+        Index(
+            "uq_conversation_org_client",
+            "organization_id",
+            "client_id",
+            unique=True,
+            postgresql_where=text("organization_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_conversation_support_client",
+            "client_id",
+            unique=True,
+            postgresql_where=text("organization_id IS NULL"),
+        ),
+    )
 
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE")
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True
     )
     client_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
     last_message_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    organization: Mapped["Organization"] = relationship()
+    organization: Mapped[Optional["Organization"]] = relationship()
     client: Mapped["User"] = relationship()
     messages: Mapped[List["ChatMessage"]] = relationship(
         back_populates="conversation", order_by="ChatMessage.created_at"

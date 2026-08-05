@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.booking import Booking
 from app.models.enums import BookingStatus, NotificationKind
 from app.models.membership import OrganizationMembership
+from app.models.organization import Organization
 from app.models.review import Review
 from app.models.service import Service
 from app.models.staff import StaffProfile
@@ -144,3 +145,39 @@ async def get_org_rating_summaries(
     )
     result = await db.execute(stmt)
     return {row[0]: (float(row[1]) if row[1] is not None else None, row[2]) for row in result.all()}
+
+
+async def get_top_organizations(
+    db: AsyncSession, *, business_type: str | None = None, limit: int = 5
+) -> list[dict]:
+    """Ranks active businesses by average rating (ties broken by review
+    count) — "most reviewed and highest rated" is what both the platform
+    stats dashboard and the AI assistant's "which clinic is best" tool mean
+    by "best"."""
+    stmt = (
+        select(
+            Organization.id,
+            Organization.name,
+            Organization.slug,
+            Organization.business_type,
+            func.avg(Review.rating).label("avg_rating"),
+            func.count(Review.id).label("review_count"),
+        )
+        .join(Review, Review.organization_id == Organization.id)
+        .where(Organization.is_active.is_(True))
+    )
+    if business_type:
+        stmt = stmt.where(Organization.business_type == business_type)
+    stmt = stmt.group_by(Organization.id).order_by(func.avg(Review.rating).desc(), func.count(Review.id).desc()).limit(limit)
+    result = await db.execute(stmt)
+    return [
+        {
+            "id": row.id,
+            "name": row.name,
+            "slug": row.slug,
+            "business_type": row.business_type,
+            "average_rating": float(row.avg_rating),
+            "review_count": row.review_count,
+        }
+        for row in result.all()
+    ]

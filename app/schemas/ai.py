@@ -1,18 +1,21 @@
-from pydantic import BaseModel, Field
+import uuid
+from datetime import datetime
 
-from app.schemas.booking import BookingOut
-
-
-class ChatMessage(BaseModel):
-    role: str = Field(pattern=r"^(user|assistant)$")
-    content: str
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AiChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
-    history: list[ChatMessage] = Field(default_factory=list, max_length=40)
+
+
+class AiMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    role: str
+    content: str
+    created_at: datetime
 
 
 class AiChatResponse(BaseModel):
-    reply: str
-    booking: BookingOut | None = None
+    reply: AiMessageOut

@@ -28,7 +28,8 @@ class ChatMessageOut(BaseModel):
 
 class ChatConversationOut(BaseModel):
     id: uuid.UUID
-    organization_id: uuid.UUID
+    # None for a platform-support thread — it isn't tied to any business.
+    organization_id: uuid.UUID | None
     organization_name: str
     client_id: uuid.UUID
     client_name: str

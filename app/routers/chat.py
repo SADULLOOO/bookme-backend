@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect, s
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal, get_db
-from app.core.dependencies import get_current_user, require_role
+from app.core.dependencies import get_current_user, require_platform_admin, require_role
 from app.core.security import decode_token
 from app.core.ws_manager import chat_connections
 from app.models.chat import ChatConversation
@@ -42,6 +42,22 @@ async def my_conversations(
     return await chat_service.list_conversations_for_client(db, current_user)
 
 
+@router.post("/chat/support", response_model=ChatConversationOut, status_code=status.HTTP_201_CREATED)
+async def start_support_conversation(
+    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+):
+    conversation = await chat_service.get_or_create_platform_support_conversation(db, current_user)
+    conversations = await chat_service.list_conversations_for_client(db, current_user)
+    return next(c for c in conversations if c.id == conversation.id)
+
+
+@router.get("/chat/support/conversations", response_model=list[ChatConversationOut])
+async def support_inbox(
+    current_user: User = Depends(require_platform_admin), db: AsyncSession = Depends(get_db)
+):
+    return await chat_service.list_platform_support_conversations(db)
+
+
 @router.get(
     "/organizations/{organization_id}/chat/conversations",
     response_model=list[ChatConversationOut],
@@ -77,12 +93,12 @@ async def get_messages(
     # are lazy-loaded relationships, and this session is async: touching a
     # not-yet-loaded relationship outside an awaited load blows up with
     # "MissingGreenlet" instead of quietly lazy-loading like sync SQLAlchemy.
-    organization = await db.get(Organization, conversation.organization_id)
+    organization = await db.get(Organization, conversation.organization_id) if conversation.organization_id else None
     client = await db.get(User, conversation.client_id)
     conversation_out = ChatConversationOut(
         id=conversation.id,
         organization_id=conversation.organization_id,
-        organization_name=organization.name,
+        organization_name=organization.name if organization else chat_service.SUPPORT_THREAD_NAME,
         client_id=client.id,
         client_name=client.full_name,
         last_message_at=conversation.last_message_at,

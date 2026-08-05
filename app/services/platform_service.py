@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.enums import MembershipRole
 from app.models.membership import OrganizationMembership
 from app.models.organization import Organization
-from app.models.review import Review
 from app.models.user import User
+from app.services import review_service
 
 
 async def list_users(db: AsyncSession, *, include_deleted: bool, q: str | None) -> list[User]:
@@ -109,31 +109,16 @@ async def get_platform_stats(db: AsyncSession) -> dict:
         )
     ).scalar_one()
 
-    top_rows = (
-        await db.execute(
-            select(
-                Organization.name,
-                Organization.slug,
-                Organization.business_type,
-                func.avg(Review.rating).label("avg_rating"),
-                func.count(Review.id).label("review_count"),
-            )
-            .join(Review, Review.organization_id == Organization.id)
-            .where(Organization.is_active.is_(True))
-            .group_by(Organization.id)
-            .order_by(func.avg(Review.rating).desc(), func.count(Review.id).desc())
-            .limit(5)
-        )
-    ).all()
+    top_orgs = await review_service.get_top_organizations(db, limit=5)
     top_businesses = [
         {
-            "name": row.name,
-            "slug": row.slug,
-            "business_type": row.business_type,
-            "average_rating": float(row.avg_rating),
-            "review_count": row.review_count,
+            "name": org["name"],
+            "slug": org["slug"],
+            "business_type": org["business_type"],
+            "average_rating": org["average_rating"],
+            "review_count": org["review_count"],
         }
-        for row in top_rows
+        for org in top_orgs
     ]
 
     return {

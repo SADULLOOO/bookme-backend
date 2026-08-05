@@ -1,7 +1,7 @@
-from datetime import datetime
-from typing import List
+from datetime import date, datetime
+from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, Integer, String
+from sqlalchemy import Boolean, Date, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -30,6 +30,10 @@ class User(UUIDPKMixin, TimestampMixin, Base):
     # destroying their history (bookings, reviews, memberships all still
     # reference them). A trashed user can no longer authenticate.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Anti-abuse counter for the AI assistant's daily message limit — same
+    # reset-on-date-change pattern as StaffProfile.schedule_edit_count.
+    ai_message_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ai_message_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
 
     memberships: Mapped[List["OrganizationMembership"]] = relationship(back_populates="user")
     bookings: Mapped[List["Booking"]] = relationship(back_populates="client")

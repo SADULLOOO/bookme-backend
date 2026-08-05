@@ -18,6 +18,7 @@ STAFF_ROLES = (MembershipRole.STAFF, MembershipRole.ADMIN, MembershipRole.OWNER)
 # Chat notifications go to the people most likely to actually respond — not
 # every staff member, who may not own client communication.
 NOTIFY_ROLES = (MembershipRole.OWNER, MembershipRole.ADMIN)
+SUPPORT_THREAD_NAME = "BookMe Support"
 
 
 def _to_message_out(message: ChatMessage, sender: User) -> ChatMessageOut:
@@ -46,9 +47,14 @@ async def resolve_access(db: AsyncSession, user: User, conversation: ChatConvers
     OWNER/ADMIN can see every conversation for their organization. A STAFF
     member can only see conversations with clients they've actually served
     (i.e. have a booking with) at that organization — otherwise every staffer
-    could read every other staffer's client conversations."""
+    could read every other staffer's client conversations. A platform-support
+    thread (organization_id is None) is visible to the client themself and
+    to any platform admin — it isn't scoped to a business at all."""
     if user.id == conversation.client_id:
         return MembershipRole.CLIENT
+
+    if conversation.organization_id is None:
+        return MembershipRole.ADMIN if user.is_platform_admin else None
 
     result = await db.execute(
         select(OrganizationMembership).where(
@@ -107,6 +113,23 @@ async def get_or_create_conversation(db: AsyncSession, client: User, organizatio
     return conversation
 
 
+async def get_or_create_platform_support_conversation(db: AsyncSession, client: User) -> ChatConversation:
+    result = await db.execute(
+        select(ChatConversation).where(
+            ChatConversation.organization_id.is_(None), ChatConversation.client_id == client.id
+        )
+    )
+    conversation = result.scalar_one_or_none()
+    if conversation is not None:
+        return conversation
+
+    conversation = ChatConversation(organization_id=None, client_id=client.id)
+    db.add(conversation)
+    await db.commit()
+    await db.refresh(conversation)
+    return conversation
+
+
 async def create_message(
     db: AsyncSession, conversation: ChatConversation, sender: User, sender_role: MembershipRole, body: str
 ) -> ChatMessageOut:
@@ -124,20 +147,25 @@ async def notify_new_message(db: AsyncSession, conversation: ChatConversation, m
     """Bell notification for the side that didn't send this message — the
     live WebSocket push in the chat UI only reaches someone who has the
     chat page open, this is what reaches them everywhere else."""
-    organization = await db.get(Organization, conversation.organization_id)
-    org_name = organization.name if organization else "a business"
+    organization = await db.get(Organization, conversation.organization_id) if conversation.organization_id else None
+    org_name = organization.name if organization else SUPPORT_THREAD_NAME
     preview = message.body if len(message.body) <= 120 else message.body[:117] + "…"
 
     if message.sender_role == MembershipRole.CLIENT:
-        result = await db.execute(
-            select(User.id)
-            .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
-            .where(
-                OrganizationMembership.organization_id == conversation.organization_id,
-                OrganizationMembership.role.in_(NOTIFY_ROLES),
-                OrganizationMembership.is_active.is_(True),
+        if conversation.organization_id is None:
+            result = await db.execute(
+                select(User.id).where(User.is_platform_admin.is_(True), User.deleted_at.is_(None))
             )
-        )
+        else:
+            result = await db.execute(
+                select(User.id)
+                .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+                .where(
+                    OrganizationMembership.organization_id == conversation.organization_id,
+                    OrganizationMembership.role.in_(NOTIFY_ROLES),
+                    OrganizationMembership.is_active.is_(True),
+                )
+            )
         for (recipient_id,) in result.all():
             await notification_hub.push(
                 db, recipient_id, NotificationKind.NEW_MESSAGE, f"New message — {message.sender_name}", preview,
@@ -215,9 +243,12 @@ async def _last_message_preview(db: AsyncSession, conversation_id: uuid.UUID) ->
 
 
 async def list_conversations_for_client(db: AsyncSession, client: User) -> list[ChatConversationOut]:
+    # outerjoin, not join — a platform-support thread has organization_id
+    # None, and an inner join would silently drop it from the client's own
+    # conversation list.
     result = await db.execute(
         select(ChatConversation, Organization)
-        .join(Organization, ChatConversation.organization_id == Organization.id)
+        .outerjoin(Organization, ChatConversation.organization_id == Organization.id)
         .where(ChatConversation.client_id == client.id)
         .order_by(ChatConversation.last_message_at.desc().nulls_last())
     )
@@ -226,13 +257,37 @@ async def list_conversations_for_client(db: AsyncSession, client: User) -> list[
         out.append(
             ChatConversationOut(
                 id=conversation.id,
-                organization_id=organization.id,
-                organization_name=organization.name,
+                organization_id=organization.id if organization else None,
+                organization_name=organization.name if organization else SUPPORT_THREAD_NAME,
                 client_id=client.id,
                 client_name=client.full_name,
                 last_message_at=conversation.last_message_at,
                 last_message_preview=await _last_message_preview(db, conversation.id),
                 unread_count=await _unread_count(db, conversation.id, STAFF_ROLES),
+            )
+        )
+    return out
+
+
+async def list_platform_support_conversations(db: AsyncSession) -> list[ChatConversationOut]:
+    result = await db.execute(
+        select(ChatConversation, User)
+        .join(User, ChatConversation.client_id == User.id)
+        .where(ChatConversation.organization_id.is_(None))
+        .order_by(ChatConversation.last_message_at.desc().nulls_last())
+    )
+    out = []
+    for conversation, client in result.all():
+        out.append(
+            ChatConversationOut(
+                id=conversation.id,
+                organization_id=None,
+                organization_name=SUPPORT_THREAD_NAME,
+                client_id=client.id,
+                client_name=client.full_name,
+                last_message_at=conversation.last_message_at,
+                last_message_preview=await _last_message_preview(db, conversation.id),
+                unread_count=await _unread_count(db, conversation.id, (MembershipRole.CLIENT,)),
             )
         )
     return out
