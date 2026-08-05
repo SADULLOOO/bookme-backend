@@ -171,7 +171,9 @@ PLATFORM_ADMIN_RULES = (
     "decision, not encouragement. Only call approve_business_application or reject_business_application when "
     "the admin has clearly told you to take that action — otherwise just give advice and let them decide. They "
     "can soft-delete (deactivate) any user account on the platform (soft_delete_user) — there is no hard-delete "
-    "tool, ever."
+    "tool, ever. soft_delete_user needs a real user_id, which the admin will almost never know off the top of "
+    "their head — when they name someone by name or email (e.g. \"delete Ryan Patel\"), ALWAYS call "
+    "search_users yourself to resolve it first. Never ask the admin to supply a raw id."
 )
 
 
@@ -435,6 +437,18 @@ PLATFORM_TOOLS = [
             "name": "get_platform_overview",
             "description": "Platform-wide stats: total users, businesses, owners, growth trends, and the top-rated businesses.",
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_users",
+            "description": "Look up a user by name or email to get their real user_id — use this whenever the admin names someone by name (e.g. \"delete Ryan Patel\") instead of an id. Never ask the admin for a raw user id; they don't know it either. Do not guess or invent one.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Name or email to search for"}},
+                "required": ["query"],
+            },
         },
     },
     {
@@ -799,6 +813,12 @@ async def _tool_get_platform_overview(db, ctx):
     return await platform_service.get_platform_stats(db)
 
 
+async def _tool_search_users(db, ctx, query):
+    _require_platform_admin_ctx(ctx)
+    users = await platform_service.list_users(db, include_deleted=False, q=query)
+    return [{"user_id": str(u.id), "full_name": u.full_name, "email": u.email} for u in users[:10]]
+
+
 async def _tool_list_pending_business_applications(db, ctx):
     _require_platform_admin_ctx(ctx)
     apps = await application_service.list_pending_business_applications(db)
@@ -858,6 +878,7 @@ _DISPATCH = {
     "review_staff_cv": _tool_review_staff_cv,
     "soft_delete_staff": _tool_soft_delete_staff,
     "get_platform_overview": _tool_get_platform_overview,
+    "search_users": _tool_search_users,
     "list_pending_business_applications": _tool_list_pending_business_applications,
     "review_business_cv": _tool_review_business_cv,
     "approve_business_application": _tool_approve_business_application,
