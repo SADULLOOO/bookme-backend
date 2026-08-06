@@ -39,6 +39,7 @@ from app.services import (
     chat_service,
     member_service,
     notification_service,
+    organization_service,
     platform_service,
     public_service,
     review_service,
@@ -674,6 +675,12 @@ async def _tool_check_availability(db, ctx, staff_id, service_id, date):
 
 async def _tool_create_booking(db, ctx, service_id, staff_id, start_time):
     organization_id, branch_id = await _resolve_staff_org_branch(db, staff_id)
+    # The real booking router picks this up for free via the
+    # get_or_create_client_membership dependency — calling booking_service
+    # directly (no HTTP layer) skips that, so a first-time booking at a
+    # business would silently never show up in "My Bookings" (which only
+    # ever looks at orgs the client has an actual membership in).
+    await organization_service.get_or_create_client_membership(db, organization_id, ctx.user)
     data = BookingCreate(
         branch_id=branch_id, service_id=uuid.UUID(service_id), staff_id=uuid.UUID(staff_id), start_time=start_time
     )
