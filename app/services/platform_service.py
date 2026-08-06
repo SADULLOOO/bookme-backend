@@ -2,7 +2,8 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import MembershipRole
@@ -58,6 +59,32 @@ async def restore_user(db: AsyncSession, user_id: uuid.UUID) -> User:
     await db.commit()
     await db.refresh(user)
     return user
+
+
+async def permanently_delete_user(db: AsyncSession, actor: User, user_id: uuid.UUID) -> None:
+    """Only reachable on an already soft-deleted user — see the router.
+    Hard-removes the row; every other table cascades except bookings.client_id
+    (ON DELETE RESTRICT), which blocks this if the user has real booking
+    history, same tradeoff as permanently_delete_member."""
+    user = await get_user_or_404(db, user_id)
+    if user.id == actor.id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You can't delete your own account here")
+    if user.deleted_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Deactivate this user first before deleting permanently"
+        )
+    # Core-level DELETE, not db.delete(user) — same ORM unit-of-work gotcha as
+    # permanently_delete_member: it doesn't trust the DB's own ON DELETE
+    # CASCADE/RESTRICT and tries to resolve every dependent row itself first.
+    try:
+        await db.execute(delete(User).where(User.id == user_id))
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot permanently delete this user — they have existing booking history",
+        )
 
 
 async def get_platform_stats(db: AsyncSession) -> dict:

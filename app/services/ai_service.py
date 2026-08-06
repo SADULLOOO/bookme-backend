@@ -170,9 +170,11 @@ PLATFORM_ADMIN_RULES = (
     "way, including specific corrections if something is missing or weak, since this is a real gatekeeping "
     "decision, not encouragement. Only call approve_business_application or reject_business_application when "
     "the admin has clearly told you to take that action — otherwise just give advice and let them decide. They "
-    "can soft-delete (deactivate) any user account on the platform (soft_delete_user) — there is no hard-delete "
-    "tool, ever. soft_delete_user needs a real user_id, which the admin will almost never know off the top of "
-    "their head — when they name someone by name or email (e.g. \"delete Ryan Patel\"), ALWAYS call "
+    "can soft-delete (deactivate) any user account on the platform (soft_delete_user) and undo that with "
+    "restore_user — never claim you can't reactivate someone, that tool exists. There is no hard-delete tool "
+    "here; permanent deletion is a separate action the admin takes themselves from the Platform page's Trash "
+    "tab. soft_delete_user/restore_user need a real user_id, which the admin will almost never know off the top "
+    "of their head — when they name someone by name or email (e.g. \"delete Ryan Patel\"), ALWAYS call "
     "search_users yourself to resolve it first. Never ask the admin to supply a raw id."
 )
 
@@ -500,6 +502,18 @@ PLATFORM_TOOLS = [
         "function": {
             "name": "soft_delete_user",
             "description": "Deactivate (soft-delete) any user account on the platform. Never a hard delete — there is no such tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {"user_id": {"type": "string"}},
+                "required": ["user_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "restore_user",
+            "description": "Undo a soft-delete — reactivates a previously deactivated user account.",
             "parameters": {
                 "type": "object",
                 "properties": {"user_id": {"type": "string"}},
@@ -859,6 +873,12 @@ async def _tool_soft_delete_user(db, ctx, user_id):
     return {"deactivated": True, "user_id": str(user.id)}
 
 
+async def _tool_restore_user(db, ctx, user_id):
+    _require_platform_admin_ctx(ctx)
+    user = await platform_service.restore_user(db, uuid.UUID(user_id))
+    return {"restored": True, "user_id": str(user.id)}
+
+
 _DISPATCH = {
     "find_top_businesses": _tool_find_top_businesses,
     "search_businesses": _tool_search_businesses,
@@ -884,6 +904,7 @@ _DISPATCH = {
     "approve_business_application": _tool_approve_business_application,
     "reject_business_application": _tool_reject_business_application,
     "soft_delete_user": _tool_soft_delete_user,
+    "restore_user": _tool_restore_user,
 }
 
 
