@@ -1,11 +1,18 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, require_platform_admin
 from app.core.rate_limit import limiter
 from app.models.user import User
-from app.schemas.ai import AiChatRequest, AiChatResponse, AiMessageOut
+from app.schemas.ai import (
+    AiChatRequest,
+    AiChatResponse,
+    AiMessageOut,
+    AiProviderOut,
+    AiProviderUpdate,
+    AiTranscriptionOut,
+)
 from app.services import ai_service
 
 # Platform-wide, not org-scoped — the assistant itself resolves which
@@ -30,3 +37,30 @@ async def chat(
 ):
     reply = await ai_service.chat(db, current_user, data.message, background_tasks)
     return AiChatResponse(reply=reply)
+
+
+@router.get("/provider", response_model=AiProviderOut)
+async def get_provider(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    return AiProviderOut(provider=await ai_service.get_active_provider(db))
+
+
+@router.patch("/provider", response_model=AiProviderOut)
+async def set_provider(
+    data: AiProviderUpdate,
+    _admin: User = Depends(require_platform_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    provider = await ai_service.set_active_provider(db, data.provider)
+    return AiProviderOut(provider=provider)
+
+
+@router.post("/transcribe", response_model=AiTranscriptionOut)
+@limiter.limit("30/hour")
+async def transcribe(
+    request: Request,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    audio_bytes = await file.read()
+    text = await ai_service.transcribe_audio(audio_bytes, file.filename or "voice.webm")
+    return AiTranscriptionOut(text=text)

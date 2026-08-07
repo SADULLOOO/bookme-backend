@@ -14,7 +14,7 @@ from app.models.chat import ChatConversation, ChatMessage
 from app.models.user_notification import UserNotification
 from app.models.phone_share import PhoneShareRequest
 from app.models.application import StaffApplication, BusinessApplication
-from app.models.ai import AiMessage
+from app.models.ai import AiMessage, AiSettings
 
 __all__ = [
     "Organization",
@@ -39,4 +39,5 @@ __all__ = [
     "StaffApplication",
     "BusinessApplication",
     "AiMessage",
+    "AiSettings",
 ]

@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.ai import AiMessage
+from app.models.ai import AiMessage, AiSettings
 from app.models.application import BusinessApplication, StaffApplication
 from app.models.booking import Booking
 from app.models.branch import Branch
@@ -48,16 +48,53 @@ from app.services import (
 )
 from app.services.upload_service import CV_DIR
 
-MODEL = "openai/gpt-oss-120b"
 MAX_TOOL_ROUNDTRIPS = 6
 MAX_DAILY_AI_MESSAGES = 12
 LIMIT_REACHED_MESSAGE = "Ai limit is empty please try to take pro version of our web or continue after 7 hour"
+
+# Chat providers the platform admin can switch between live (no redeploy —
+# see AiSettings). Both are OpenAI-compatible chat-completions endpoints, so
+# swapping is just base_url/api_key/model + whether reasoning_effort is a
+# real param (Groq's gpt-oss models; DeepSeek doesn't take it).
+PROVIDERS = {
+    "groq": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "openai/gpt-oss-120b",
+        "reasoning_effort": "medium",
+    },
+    "deepseek": {
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "reasoning_effort": None,
+    },
+}
+# Voice transcription always goes through Groq's Whisper endpoint regardless
+# of the active chat provider — DeepSeek doesn't host a transcription model.
+TRANSCRIBE_MODEL = "whisper-large-v3-turbo"
 
 
 def _json_default(value):
     if isinstance(value, Decimal):
         return str(value)
     return str(value)
+
+
+async def get_active_provider(db: AsyncSession) -> str:
+    row = await db.scalar(select(AiSettings).limit(1))
+    return row.active_provider if row else "groq"
+
+
+async def set_active_provider(db: AsyncSession, provider: str) -> str:
+    if provider not in PROVIDERS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown provider: {provider}")
+    row = await db.scalar(select(AiSettings).limit(1))
+    if row is None:
+        row = AiSettings(active_provider=provider)
+        db.add(row)
+    else:
+        row.active_provider = provider
+    await db.commit()
+    return row.active_provider
 
 
 class RoleContext:
@@ -925,9 +962,14 @@ async def _dispatch_tool(db: AsyncSession, ctx: RoleContext, name: str, argument
 # --------------------------------------------------------------- rate limit --
 
 
-async def _enforce_daily_message_limit(db: AsyncSession, user: User) -> bool:
+async def _enforce_daily_message_limit(db: AsyncSession, user: User, ctx: "RoleContext") -> bool:
     """Returns True if the message is allowed (and counts it), False if the
-    caller has hit today's limit."""
+    caller has hit today's limit. The platform admin ("owner of the web")
+    and org-level admins never hit this — the daily cap exists for the
+    free-tier client/staff/business-owner personas, not the people running
+    the place."""
+    if user.is_platform_admin or any(o["role"] == "admin" for o in ctx.orgs):
+        return True
     today = date_type.today()
     if user.ai_message_date != today:
         user.ai_message_date = today
@@ -967,24 +1009,33 @@ async def _save_turn(db: AsyncSession, user_id: uuid.UUID, role: str, content: s
 # --------------------------------------------------------------------- chat --
 
 
-def _client() -> AsyncOpenAI:
-    if not settings.groq_api_key:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="AI assistant is not configured")
-    return AsyncOpenAI(api_key=settings.groq_api_key, base_url="https://api.groq.com/openai/v1")
+def _provider_api_key(provider: str) -> str | None:
+    return settings.groq_api_key if provider == "groq" else settings.deepseek_api_key
+
+
+def _client_for(provider: str) -> AsyncOpenAI:
+    api_key = _provider_api_key(provider)
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"AI assistant ({provider}) is not configured"
+        )
+    return AsyncOpenAI(api_key=api_key, base_url=PROVIDERS[provider]["base_url"])
 
 
 async def chat(db: AsyncSession, user: User, message: str, background_tasks: BackgroundTasks) -> AiMessage:
     """The single entrypoint — resolves the caller's real roles, enforces
     the daily limit, runs the tool-calling loop, and persists both sides of
     the conversation. Returns the saved assistant AiMessage row."""
-    if not await _enforce_daily_message_limit(db, user):
+    ctx = await _resolve_role_context(db, user, background_tasks)
+
+    if not await _enforce_daily_message_limit(db, user, ctx):
         await _save_turn(db, user.id, "user", message)
         return await _save_turn(db, user.id, "assistant", LIMIT_REACHED_MESSAGE)
 
     await _save_turn(db, user.id, "user", message)
-
-    ctx = await _resolve_role_context(db, user, background_tasks)
-    ai_client = _client()
+    provider = await get_active_provider(db)
+    provider_config = PROVIDERS[provider]
+    ai_client = _client_for(provider)
     system_prompt = _build_system_prompt(ctx)
     tools = _tools_for(ctx)
 
@@ -994,20 +1045,24 @@ async def chat(db: AsyncSession, user: User, message: str, background_tasks: Bac
     reply_text = "Sorry, I had trouble completing that — could you try again?"
     for _ in range(MAX_TOOL_ROUNDTRIPS):
         try:
-            response = await ai_client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                tools=tools,
-                tool_choice="auto",
+            extra_kwargs = {}
+            if provider_config["reasoning_effort"]:
                 # Low temperature — this assistant is taking real actions (bookings,
                 # deletions), not writing creatively; verified live against "low"
                 # reasoning_effort too, which chains multiple tool calls unreliably
                 # (asks the client for a raw staff UUID instead of looking it up
                 # itself) — "medium" is the floor that still reasons correctly.
+                # DeepSeek's API doesn't accept this param at all, hence conditional.
+                extra_kwargs["reasoning_effort"] = provider_config["reasoning_effort"]
+            response = await ai_client.chat.completions.create(
+                model=provider_config["model"],
+                messages=messages,
+                tools=tools,
+                tool_choice="auto",
                 temperature=0.2,
-                reasoning_effort="medium",
+                **extra_kwargs,
             )
-        except Exception:  # noqa: BLE001 — a malformed tool call, a transient Groq error, an
+        except Exception:  # noqa: BLE001 — a malformed tool call, a transient provider error, an
             # encoding hiccup logging a Unicode reply, whatever — the user gets a plain apology
             # instead of a 500, and can just retry.
             break
@@ -1038,3 +1093,19 @@ async def chat(db: AsyncSession, user: User, message: str, background_tasks: Bac
         reply_text = "Sorry, I had trouble completing that — could you try again?"
 
     return await _save_turn(db, user.id, "assistant", reply_text)
+
+
+async def transcribe_audio(audio_bytes: bytes, filename: str) -> str:
+    """Voice input, transcribed to real text — not stored/sent as an audio
+    clip. Whisper only exists on Groq's side of this integration (DeepSeek
+    doesn't host a transcription model), so this always uses the Groq key
+    regardless of which provider is active for chat."""
+    if not settings.groq_api_key:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Voice transcription is not configured")
+    client = AsyncOpenAI(api_key=settings.groq_api_key, base_url=PROVIDERS["groq"]["base_url"])
+    transcript = await client.audio.transcriptions.create(
+        model=TRANSCRIBE_MODEL, file=(filename, audio_bytes), response_format="text"
+    )
+    # response_format="text" returns a bare string on some SDK paths and a
+    # small object with it elsewhere depending on transport — handle both.
+    return transcript if isinstance(transcript, str) else str(transcript)

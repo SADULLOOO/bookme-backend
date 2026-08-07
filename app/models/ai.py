@@ -22,3 +22,14 @@ class AiMessage(UUIDPKMixin, TimestampMixin, Base):
     content: Mapped[str] = mapped_column(String(4000))
 
     user: Mapped["User"] = relationship()
+
+
+class AiSettings(UUIDPKMixin, TimestampMixin, Base):
+    """Singleton row (always just the first one found — self-healing if it's
+    ever missing) holding the platform-wide active AI provider. Deliberately
+    not an env var: the platform admin needs to flip this live, from the UI,
+    without a redeploy."""
+
+    __tablename__ = "ai_settings"
+
+    active_provider: Mapped[str] = mapped_column(String(16), default="groq", server_default="groq")
