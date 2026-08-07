@@ -483,7 +483,7 @@ PLATFORM_TOOLS = [
         "type": "function",
         "function": {
             "name": "search_users",
-            "description": "Look up a user by name or email to get their real user_id — use this whenever the admin names someone by name (e.g. \"delete Ryan Patel\") instead of an id. Never ask the admin for a raw user id; they don't know it either. Do not guess or invent one.",
+            "description": "Look up a user by name or email to get their real user_id — use this whenever the admin names someone by name (e.g. \"delete Ryan Patel\" or \"restore Ruslan\") instead of an id. Searches both active and already-deactivated accounts (each result's \"status\" field says which) — restoring someone only makes sense if they're currently \"deactivated\". Never ask the admin for a raw user id; they don't know it either. Do not guess or invent one.",
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string", "description": "Name or email to search for"}},
@@ -873,8 +873,19 @@ async def _tool_get_platform_overview(db, ctx):
 
 async def _tool_search_users(db, ctx, query):
     _require_platform_admin_ctx(ctx)
-    users = await platform_service.list_users(db, include_deleted=False, q=query)
-    return [{"user_id": str(u.id), "full_name": u.full_name, "email": u.email} for u in users[:10]]
+    # include_deleted=True — a user worth restoring is, by definition,
+    # already deactivated, so excluding them here made restore_user
+    # permanently unable to find anyone to act on.
+    users = await platform_service.list_users(db, include_deleted=True, q=query)
+    return [
+        {
+            "user_id": str(u.id),
+            "full_name": u.full_name,
+            "email": u.email,
+            "status": "deactivated" if u.deleted_at is not None else "active",
+        }
+        for u in users[:10]
+    ]
 
 
 async def _tool_list_pending_business_applications(db, ctx):
@@ -1095,17 +1106,35 @@ async def chat(db: AsyncSession, user: User, message: str, background_tasks: Bac
     return await _save_turn(db, user.id, "assistant", reply_text)
 
 
-async def transcribe_audio(audio_bytes: bytes, filename: str) -> str:
+async def transcribe_audio(audio_bytes: bytes, filename: str, language: str | None = None) -> str:
     """Voice input, transcribed to real text — not stored/sent as an audio
     clip. Whisper only exists on Groq's side of this integration (DeepSeek
     doesn't host a transcription model), so this always uses the Groq key
-    regardless of which provider is active for chat."""
+    regardless of which provider is active for chat.
+
+    `language` is an ISO-639-1 hint (the caller's current UI locale) —
+    without it, Whisper auto-detects from the audio alone and a short or
+    noisy clip can get misidentified as some other language entirely,
+    producing fluent-looking gibberish in the wrong alphabet instead of an
+    error. If the hint itself is rejected (not every locale this app
+    supports is necessarily one Whisper recognizes), retried once without
+    it rather than failing the whole request over a hint that didn't help."""
     if not settings.groq_api_key:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Voice transcription is not configured")
     client = AsyncOpenAI(api_key=settings.groq_api_key, base_url=PROVIDERS["groq"]["base_url"])
-    transcript = await client.audio.transcriptions.create(
-        model=TRANSCRIBE_MODEL, file=(filename, audio_bytes), response_format="text"
-    )
+
+    async def _call(lang: str | None):
+        kwargs = {"language": lang} if lang else {}
+        return await client.audio.transcriptions.create(
+            model=TRANSCRIBE_MODEL, file=(filename, audio_bytes), response_format="text", **kwargs
+        )
+
+    try:
+        transcript = await _call(language)
+    except Exception:  # noqa: BLE001 — an unsupported/invalid language hint, retry plain
+        if not language:
+            raise
+        transcript = await _call(None)
     # response_format="text" returns a bare string on some SDK paths and a
     # small object with it elsewhere depending on transport — handle both.
     return transcript if isinstance(transcript, str) else str(transcript)

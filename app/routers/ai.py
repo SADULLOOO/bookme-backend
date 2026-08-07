@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -59,8 +59,9 @@ async def set_provider(
 async def transcribe(
     request: Request,
     file: UploadFile = File(...),
+    language: str | None = Form(default=None),
     current_user: User = Depends(get_current_user),
 ):
     audio_bytes = await file.read()
-    text = await ai_service.transcribe_audio(audio_bytes, file.filename or "voice.webm")
+    text = await ai_service.transcribe_audio(audio_bytes, file.filename or "voice.webm", language)
     return AiTranscriptionOut(text=text)
