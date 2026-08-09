@@ -15,6 +15,7 @@ from app.schemas.booking import (
     BookingCreate,
     BookingOut,
     FailedOccurrence,
+    MyBookingOut,
     RecurringBookingCreate,
     RecurringBookingResult,
 )
@@ -22,6 +23,26 @@ from app.schemas.risk import NoShowRiskOut
 from app.services import booking_service, notification_service, risk_service, staff_service
 
 router = APIRouter(prefix="/organizations/{organization_id}/bookings", tags=["bookings"])
+# Not org-scoped like the router above — "everything I've booked as a
+# customer" spans every business on the platform, independent of whatever
+# role the caller separately holds at any one of them.
+my_bookings_router = APIRouter(prefix="/bookings", tags=["bookings"])
+
+
+@my_bookings_router.get("/mine", response_model=List[MyBookingOut])
+async def list_my_bookings(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = await booking_service.list_bookings_for_client_everywhere(db, current_user.id)
+    return [
+        MyBookingOut(
+            **BookingOut.model_validate(booking, from_attributes=True).model_dump(),
+            organization_name=org.name,
+            organization_slug=org.slug,
+        )
+        for booking, org in rows
+    ]
 
 
 @router.post("", response_model=BookingOut, status_code=status.HTTP_201_CREATED)

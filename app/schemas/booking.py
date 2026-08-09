@@ -43,6 +43,18 @@ class BookingOut(BaseModel):
     payment_client_secret: str | None = None
 
 
+class MyBookingOut(BookingOut):
+    """Everything the current user has ever booked as a CLIENT, anywhere on
+    the platform — independent of whatever role (owner/admin/staff) they
+    might separately hold at that same business today. A person can only
+    have one OrganizationMembership row per business, so booking at your
+    own business doesn't grant a second, client-flavored membership; this
+    is the query that doesn't care and finds it anyway."""
+
+    organization_name: str
+    organization_slug: str
+
+
 class RecurrenceFrequency(str, enum.Enum):
     WEEKLY = "weekly"
     BIWEEKLY = "biweekly"

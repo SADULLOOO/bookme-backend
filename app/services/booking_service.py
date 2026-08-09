@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.booking import Booking
 from app.models.branch import Branch
 from app.models.enums import BookingStatus, DepositStatus
+from app.models.organization import Organization
 from app.models.service import Service
 from app.models.staff import StaffProfile, StaffService
 from app.models.user import User
@@ -189,6 +190,23 @@ async def list_bookings_for_client(
         .order_by(Booking.start_time)
     )
     return list(result.scalars().all())
+
+
+async def list_bookings_for_client_everywhere(db: AsyncSession, client_id: uuid.UUID) -> list[tuple[Booking, Organization]]:
+    """Every booking this person has ever made as a customer, across the
+    whole platform — deliberately not scoped by their current
+    OrganizationMembership role anywhere. A membership is one row per
+    (user, org): booking at a business you own/staff/admin doesn't grant a
+    second, client-flavored membership, so a role-based query would never
+    find it. This just asks "did they book it", nothing about who they are
+    at that business today."""
+    result = await db.execute(
+        select(Booking, Organization)
+        .join(Organization, Booking.organization_id == Organization.id)
+        .where(Booking.client_id == client_id)
+        .order_by(Booking.start_time.desc())
+    )
+    return [(row[0], row[1]) for row in result.all()]
 
 
 async def list_bookings_for_org(
