@@ -1,0 +1,13 @@
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+.env
+.env.*
+!.env.example
+uploads/
+.git
+.gitignore
+.claude
+scripts/__pycache__
+*.log
